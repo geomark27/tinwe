@@ -56,8 +56,11 @@ pub fn run_queue(
             MediaKind::Image => compress_image(&worker, &job, target_mb, max_height, &out_dir),
         };
         if let Err(e) = result {
-            // El centinela "__canceled__" no es un error real que reportar.
-            if e != "__canceled__" {
+            // La cancelación también debe actualizar la UI. Esto es especialmente
+            // importante para imágenes, cuyo `run_quiet` no emite mensajes.
+            if e == "__canceled__" {
+                let _ = worker.tx.send(Msg::Canceled { id: job.id });
+            } else {
                 let _ = worker.tx.send(Msg::Error {
                     id: job.id,
                     message: e,

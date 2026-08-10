@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Qué es
 
-App de escritorio nativa (Rust + egui/eframe) para comprimir **videos e imágenes** de evidencia pesados a un tamaño objetivo en MB antes de subirlos a SharePoint/Echo. No es un servicio ni tiene backend: orquesta **FFmpeg como proceso externo**. FFmpeg se distribuye **incluido** en el `.zip` de release (ver más abajo).
+App de escritorio nativa (Rust + egui/eframe) llamada **R2D2**, dividida en dos módulos visibles: **Compactor** comprime videos e imágenes a un tamaño objetivo y **Convert** cambia sus formatos. No es un servicio ni tiene backend: orquesta **FFmpeg como proceso externo**. FFmpeg se distribuye **incluido** en el `.zip` de release (ver más abajo).
 
 ## Módulos (`src/`)
 
@@ -15,9 +15,10 @@ App de escritorio nativa (Rust + egui/eframe) para comprimir **videos e imágene
 | `util.rs` | Helpers puros sin dependencias del resto: `fmt_size`, `parse_out_time`, `open_containing_folder`. |
 | `ffmpeg.rs` | Localización e invocación de FFmpeg/FFprobe: `resolve_tool`, `which_in_path`, `null_device`, `probe_duration`, y el struct `Worker` con `run_pass` (con progreso, para video) y `run_quiet` (sin progreso, para imágenes). |
 | `queue.rs` | Cola en el hilo de trabajo: `run_queue` enruta por `MediaKind` a `compress_video` (two-pass H.264) o `compress_image` (búsqueda binaria de calidad JPEG). `collect_pending` selecciona solo los `Queued` (idempotencia, con tests). `QueuedJob`, constantes de bitrate, `cleanup_passlog`. |
+| `convert.rs` | Módulo Convert: formatos destino, codecs compatibles, nombres de salida sin colisiones y cola secuencial de conversión para videos e imágenes. |
 | `update.rs` | Auto-actualización desde GitHub Releases: `check_latest`, `self_update`, `is_newer`, enum `UpdateStatus`. Tiene tests unitarios de comparación de versiones. |
 | `install.rs` | Integración con el SO: `ensure_start_menu_shortcut` crea el acceso directo del menú Inicio en Windows (vía PowerShell/WScript.Shell) para que la app sea buscable. No-op fuera de Windows. |
-| `app.rs` | GUI egui: struct `App` (estado) + `impl eframe::App` (renderizado y polling). Acciones masivas de la cola (quitar terminados/todos). |
+| `app.rs` | GUI egui: pestañas Compactor/Convert, estado y cola independiente de cada módulo, renderizado y polling de sus canales. |
 
 La documentación para el **usuario final** vive en `docs/` (p. ej. `docs/GUIA-DE-USUARIO.md`); cualquier guía o material para los compañeros va ahí, no en el README (que es más para instalación/desarrollo).
 
@@ -28,7 +29,7 @@ El logo está en `assets/icon.png` (PNG cuadrado con transparencia). Se usa en t
 
 Para cambiar el logo: reemplazar `assets/icon.png` y recompilar; los tres usos se actualizan solos.
 
-Dependencias entre módulos (sin ciclos): `app` → {`ffmpeg`, `queue`, `update`, `model`, `util`}; `queue` → {`ffmpeg`, `model`}; `ffmpeg` → {`model`, `util`}.
+Dependencias entre módulos (sin ciclos): `app` → {`convert`, `ffmpeg`, `queue`, `update`, `model`, `util`}; `convert` → {`ffmpeg`, `queue`, `model`}; `queue` → {`ffmpeg`, `model`}; `ffmpeg` → {`model`, `util`}.
 
 ## Comandos
 

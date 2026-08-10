@@ -13,7 +13,7 @@ Unicode true
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
 
-!define APP_NAME "R2D2 Compactor"
+!define APP_NAME "R2D2"
 !define APP_EXE "r2d2-compactor.exe"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\R2D2Compactor"
 
@@ -85,7 +85,8 @@ Section "Instalar"
   SetOutPath "$INSTDIR\ffmpeg"
   File /r "${PKG_DIR}/ffmpeg/"
 
-  ; Acceso directo del menú Inicio (buscable escribiendo "r2d2").
+  ; Limpia el nombre usado por versiones anteriores y crea el acceso actual.
+  Delete "$SMPROGRAMS\R2D2 Compactor.lnk"
   CreateShortCut "$SMPROGRAMS\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0
 
   ; Desinstalador + entrada en "Agregar o quitar programas".
@@ -111,6 +112,7 @@ Section "Uninstall"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\${APP_NAME}.lnk"
+  Delete "$SMPROGRAMS\R2D2 Compactor.lnk"
   DeleteRegKey HKCU "${UNINST_KEY}"
   DeleteRegKey HKCU "Software\R2D2Compactor"
 SectionEnd

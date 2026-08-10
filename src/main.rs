@@ -1,4 +1,4 @@
-//! Compresor de videos de evidencia para Aforo (two-pass H.264 vía FFmpeg).
+//! R2D2: herramienta local para comprimir y convertir archivos con FFmpeg.
 //!
 //! Punto de entrada: configura la ventana nativa y arranca la app egui.
 
@@ -7,6 +7,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod convert;
 mod ffmpeg;
 mod install;
 mod model;
@@ -37,9 +38,10 @@ fn main() -> eframe::Result<()> {
         viewport,
         ..Default::default()
     };
-    eframe::run_native(
-        "R2D2 Compactor",
-        options,
-        Box::new(|_cc| Box::new(App::new())),
-    )
+    let title = if cfg!(feature = "test-build") {
+        "R2D2 Test"
+    } else {
+        "R2D2"
+    };
+    eframe::run_native(title, options, Box::new(|_cc| Box::new(App::new())))
 }

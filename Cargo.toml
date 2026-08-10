@@ -2,8 +2,12 @@
 name = "r2d2-compactor"
 version = "1.0.9"
 edition = "2021"
-description = "Compresor de videos de evidencia (two-pass H.264 via FFmpeg) con auto-actualización"
+description = "Herramienta local para comprimir y convertir videos e imágenes con FFmpeg"
 license = "GPL-3.0-or-later"
+
+[features]
+# Binario aislado para probar cambios sin tocar accesos directos ni actualizarse.
+test-build = []
 
 [dependencies]
 eframe = { version = "0.24", default-features = false, features = ["glow", "default_fonts", "persistence"] }

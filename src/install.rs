@@ -19,7 +19,10 @@ pub fn ensure_start_menu_shortcut() {
         return;
     };
 
-    let lnk = format!("{appdata}\\Microsoft\\Windows\\Start Menu\\Programs\\R2D2 Compactor.lnk");
+    let programs = format!("{appdata}\\Microsoft\\Windows\\Start Menu\\Programs");
+    let lnk = format!("{programs}\\R2D2.lnk");
+    // Limpia el nombre usado por versiones anteriores para evitar dos accesos.
+    let _ = std::fs::remove_file(format!("{programs}\\R2D2 Compactor.lnk"));
     if std::path::Path::new(&lnk).exists() {
         return; // ya existe; no repetir el trabajo en cada arranque
     }

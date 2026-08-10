@@ -24,11 +24,12 @@ NC=\033[0m
 .PHONY: help
 help:
 	@echo ""
-	@echo "$(CYAN)  r2d2-compactor - Compresor de evidencias (v$(VERSION))$(NC)"
+	@echo "$(CYAN)  R2D2 - Compactor + Convert (v$(VERSION))$(NC)"
 	@echo ""
 	@echo "$(YELLOW)  🔨 Build & Run:$(NC)"
 	@echo "    build           Compila release nativo (Linux, para probar en dev)"
 	@echo "    build-windows   Cross-compila el .exe de Windows ($(WIN_TARGET))"
+	@echo "    test-windows    Genera dist/r2d2-test.exe aislado de la app oficial"
 	@echo "    vendor-ffmpeg   Descarga FFmpeg de Windows a vendor/ (una vez)"
 	@echo "    dist-windows    Arma el .zip de Windows (app + FFmpeg incluido)"
 	@echo "    dist-installer  Arma el instalador setup.exe (asistente NSIS)"
@@ -65,6 +66,14 @@ build-windows:
 	@echo "$(YELLOW)Cross-compilando para Windows ($(WIN_TARGET))...$(NC)"
 	@$(CARGO) build --release --target $(WIN_TARGET)
 	@echo "$(GREEN)✓ target/$(WIN_TARGET)/release/$(BINARY).exe$(NC)"
+
+.PHONY: test-windows
+test-windows:
+	@echo "$(YELLOW)Compilando R2D2 Test para Windows...$(NC)"
+	@$(CARGO) build --release --target $(WIN_TARGET) --features test-build
+	@mkdir -p dist
+	@cp target/$(WIN_TARGET)/release/$(BINARY).exe dist/r2d2-test.exe
+	@echo "$(GREEN)✓ dist/r2d2-test.exe (portable, sin updater ni accesos directos)$(NC)"
 
 # Descarga los binarios de FFmpeg para Windows y los deja en vendor/ (una vez).
 .PHONY: vendor-ffmpeg

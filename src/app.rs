@@ -8,23 +8,34 @@ use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::convert::{run_convert_queue, ImageFormat, VideoFormat};
 use crate::ffmpeg::{probe_duration, resolve_tool, which_in_path, Worker};
 use crate::model::{Job, JobState, MediaKind, Msg};
 use crate::queue::{collect_pending, run_queue};
 use crate::update::{self, UpdateStatus};
 use crate::util::{fmt_size, open_containing_folder, open_file};
 
+#[derive(Clone, Copy, PartialEq)]
+enum Section {
+    Compactor,
+    Convert,
+}
+
 /// Estado global de la aplicación de escritorio.
 pub struct App {
+    section: Section,
     jobs: Vec<Job>,
+    convert_jobs: Vec<Job>,
     next_id: u64,
     target_mb: String,
     max_height_idx: usize,
     out_dir: Option<PathBuf>,
     running: bool,
+    convert_running: bool,
     cancel_flag: Arc<AtomicBool>,
     current_child: Arc<Mutex<Option<Child>>>,
     rx: Option<Receiver<Msg>>,
+    convert_rx: Option<Receiver<Msg>>,
     ffmpeg: PathBuf,
     ffprobe: PathBuf,
     ffmpeg_missing: bool,
@@ -33,21 +44,32 @@ pub struct App {
     logo: Option<egui::TextureHandle>,
     /// Ruta del archivo de registro (stderr de FFmpeg de la última corrida).
     log_path: PathBuf,
+    convert_video_format: VideoFormat,
+    convert_image_format: ImageFormat,
+    convert_out_dir: Option<PathBuf>,
 }
 
 impl App {
     pub fn new() -> Self {
         let ffmpeg = resolve_tool("ffmpeg.exe", "ffmpeg");
         let ffprobe = resolve_tool("ffprobe.exe", "ffprobe");
-        let missing = !ffmpeg.exists() && which_in_path(&ffmpeg).is_none();
+        let tool_missing = |tool: &PathBuf| !tool.exists() && which_in_path(tool).is_none();
+        let missing = tool_missing(&ffmpeg) || tool_missing(&ffprobe);
 
-        // Crea el acceso directo del menú Inicio (Windows) para poder buscar la
-        // app por su nombre. En segundo plano y best-effort: si falla, se ignora.
-        std::thread::spawn(crate::install::ensure_start_menu_shortcut);
+        // Un build de prueba es portable: no modifica accesos de la instalación
+        // oficial ni se registra en el menú Inicio.
+        if !cfg!(feature = "test-build") {
+            std::thread::spawn(crate::install::ensure_start_menu_shortcut);
+        }
 
         // Comprueba en segundo plano si hay una versión nueva, sin bloquear la UI.
-        let update_status = Arc::new(Mutex::new(UpdateStatus::Checking));
-        {
+        // En modo prueba se desactiva para que nunca reemplace este ejecutable.
+        let update_status = Arc::new(Mutex::new(if cfg!(feature = "test-build") {
+            UpdateStatus::UpToDate
+        } else {
+            UpdateStatus::Checking
+        }));
+        if !cfg!(feature = "test-build") {
             let status = update_status.clone();
             std::thread::spawn(move || {
                 // Un error al arrancar (sin internet, límite de API) se trata como
@@ -61,21 +83,32 @@ impl App {
         }
 
         Self {
+            section: Section::Compactor,
             jobs: Vec::new(),
+            convert_jobs: Vec::new(),
             next_id: 1,
             target_mb: "90".to_string(),
             max_height_idx: 0,
             out_dir: None,
             running: false,
+            convert_running: false,
             cancel_flag: Arc::new(AtomicBool::new(false)),
             current_child: Arc::new(Mutex::new(None)),
             rx: None,
+            convert_rx: None,
             ffmpeg,
             ffprobe,
             ffmpeg_missing: missing,
             update_status,
             logo: None,
-            log_path: std::env::temp_dir().join("r2d2-compactor.log"),
+            log_path: std::env::temp_dir().join(if cfg!(feature = "test-build") {
+                "r2d2-test.log"
+            } else {
+                "r2d2-compactor.log"
+            }),
+            convert_video_format: VideoFormat::Mp4,
+            convert_image_format: ImageFormat::Jpeg,
+            convert_out_dir: None,
         }
     }
 
@@ -187,6 +220,42 @@ impl App {
         });
     }
 
+    /// Añade un archivo a la cola independiente del módulo Convert.
+    fn add_convert_file(&mut self, path: PathBuf) {
+        if self.convert_jobs.iter().any(|job| job.input == path) {
+            return;
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        let name = path
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or("archivo")
+            .to_string();
+        let kind = MediaKind::from_path(&path);
+        let orig_bytes = std::fs::metadata(&path).ok().map(|metadata| metadata.len());
+        let duration = match kind {
+            MediaKind::Video => probe_duration(&self.ffprobe, &path).ok(),
+            MediaKind::Image => None,
+        };
+        self.convert_jobs.push(Job {
+            id,
+            input: path,
+            name,
+            kind,
+            orig_bytes,
+            duration,
+            output: None,
+            state: JobState::Queued,
+            progress: 0.0,
+            status: "En cola para convertir".to_string(),
+        });
+    }
+
+    fn busy(&self) -> bool {
+        self.running || self.convert_running
+    }
+
     /// Altura máxima (px) según la opción de resolución seleccionada; 0 = no escalar.
     fn max_height_value(&self) -> u32 {
         match self.max_height_idx {
@@ -198,7 +267,7 @@ impl App {
 
     /// Lanza el hilo de trabajo que procesa todos los videos en cola.
     fn start_run(&mut self) {
-        if self.running {
+        if self.busy() {
             return;
         }
         let target_mb: u32 = self.target_mb.trim().parse().unwrap_or(90).max(5);
@@ -237,6 +306,42 @@ impl App {
         });
     }
 
+    /// Lanza el módulo Convert en su propio hilo de trabajo.
+    fn start_convert(&mut self) {
+        if self.busy() {
+            return;
+        }
+        let pending = collect_pending(&self.convert_jobs);
+        if pending.is_empty() {
+            return;
+        }
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.convert_rx = Some(rx);
+        self.convert_running = true;
+        self.cancel_flag.store(false, Ordering::SeqCst);
+        for job in &mut self.convert_jobs {
+            if job.state == JobState::Queued {
+                job.status = "En cola para convertir".to_string();
+            }
+        }
+
+        let _ = std::fs::File::create(&self.log_path);
+        let worker = Worker {
+            ffmpeg: self.ffmpeg.clone(),
+            tx,
+            cancel_flag: self.cancel_flag.clone(),
+            current_child: self.current_child.clone(),
+            log_path: self.log_path.clone(),
+        };
+        let video_format = self.convert_video_format;
+        let image_format = self.convert_image_format;
+        let out_dir = self.convert_out_dir.clone();
+        std::thread::spawn(move || {
+            run_convert_queue(worker, pending, video_format, image_format, out_dir);
+        });
+    }
+
     /// Drena los mensajes del hilo de trabajo y actualiza el estado de los jobs.
     ///
     /// `running` baja únicamente con la señal explícita `Msg::Finished` del
@@ -245,84 +350,99 @@ impl App {
     /// `Progress` —o entre un job y el siguiente— hay instantes sin ningún
     /// `Processing` que un heurístico confundiría con "la cola terminó".
     fn poll(&mut self) {
-        let mut finished = false;
-        if let Some(rx) = &self.rx {
-            loop {
-                let msg = match rx.try_recv() {
-                    Ok(msg) => msg,
-                    // Vacío: no hay nada nuevo en este frame, seguirá llegando.
-                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                    // Desconectado: el hilo de trabajo ya no existe (terminó o
-                    // murió sin enviar `Finished`); no queda nada que esperar.
-                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                        finished = true;
-                        break;
-                    }
-                };
-                match msg {
-                    Msg::Progress { id, percent, phase } => {
-                        if let Some(j) = self.jobs.iter_mut().find(|j| j.id == id) {
-                            j.state = JobState::Processing;
-                            j.progress = percent;
-                            j.status = if percent <= 0.0 {
-                                phase.to_string()
-                            } else {
-                                format!("{phase} · {}%", percent.round())
-                            };
-                        }
-                    }
-                    Msg::Done {
-                        id,
-                        output,
-                        final_bytes,
-                        warning,
-                    } => {
-                        if let Some(j) = self.jobs.iter_mut().find(|j| j.id == id) {
-                            j.state = JobState::Done;
-                            j.progress = 100.0;
-                            let saved = j.orig_bytes.filter(|&o| o > 0).map(|o| {
-                                (100.0 * (1.0 - final_bytes as f64 / o as f64)).round() as i64
-                            });
-                            // Base: cuánto se logró comprimir (siempre se muestra).
-                            let base = match saved {
-                                Some(s) if s > 0 => {
-                                    format!("Listo · {s}% más liviano ({})", fmt_size(final_bytes))
-                                }
-                                _ => format!("Listo ({})", fmt_size(final_bytes)),
-                            };
-                            // Si hubo advertencia, se añade para que el usuario sepa
-                            // que no se llegó al objetivo y por qué.
-                            j.status = match &warning {
-                                Some(w) => format!("⚠ {base} — {w}"),
-                                None => base,
-                            };
-                            j.output = Some(output);
-                        }
-                    }
-                    Msg::Error { id, message } => {
-                        if let Some(j) = self.jobs.iter_mut().find(|j| j.id == id) {
-                            j.state = JobState::Error;
-                            j.status = format!("Error: {message}");
-                        }
-                    }
-                    Msg::Canceled { id } => {
-                        if let Some(j) = self.jobs.iter_mut().find(|j| j.id == id) {
-                            j.state = JobState::Queued;
-                            j.progress = 0.0;
-                            j.status = "Cancelado".to_string();
-                        }
-                    }
-                    Msg::Finished => {
-                        finished = true;
-                    }
-                }
-            }
-        }
+        let finished = self
+            .rx
+            .as_ref()
+            .map(|rx| drain_messages(rx, &mut self.jobs, false))
+            .unwrap_or(false);
         if finished {
             self.running = false;
             self.rx = None;
         }
+
+        let convert_finished = self
+            .convert_rx
+            .as_ref()
+            .map(|rx| drain_messages(rx, &mut self.convert_jobs, true))
+            .unwrap_or(false);
+        if convert_finished {
+            self.convert_running = false;
+            self.convert_rx = None;
+        }
     }
+}
+
+/// Aplica a una cola visible todos los mensajes pendientes de su worker.
+fn drain_messages(rx: &Receiver<Msg>, jobs: &mut [Job], converting: bool) -> bool {
+    let mut finished = false;
+    loop {
+        let msg = match rx.try_recv() {
+            Ok(message) => message,
+            Err(std::sync::mpsc::TryRecvError::Empty) => break,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                finished = true;
+                break;
+            }
+        };
+        match msg {
+            Msg::Progress { id, percent, phase } => {
+                if let Some(job) = jobs.iter_mut().find(|job| job.id == id) {
+                    job.state = JobState::Processing;
+                    job.progress = percent;
+                    job.status = if percent <= 0.0 {
+                        phase.to_string()
+                    } else {
+                        format!("{phase} · {}%", percent.round())
+                    };
+                }
+            }
+            Msg::Done {
+                id,
+                output,
+                final_bytes,
+                warning,
+            } => {
+                if let Some(job) = jobs.iter_mut().find(|job| job.id == id) {
+                    job.state = JobState::Done;
+                    job.progress = 100.0;
+                    let base = if converting {
+                        format!("Convertido ({})", fmt_size(final_bytes))
+                    } else {
+                        let saved = job.orig_bytes.filter(|&bytes| bytes > 0).map(|bytes| {
+                            (100.0 * (1.0 - final_bytes as f64 / bytes as f64)).round() as i64
+                        });
+                        match saved {
+                            Some(percent) if percent > 0 => format!(
+                                "Listo · {percent}% más liviano ({})",
+                                fmt_size(final_bytes)
+                            ),
+                            _ => format!("Listo ({})", fmt_size(final_bytes)),
+                        }
+                    };
+                    job.status = match warning {
+                        Some(message) => format!("⚠ {base} — {message}"),
+                        None => base,
+                    };
+                    job.output = Some(output);
+                }
+            }
+            Msg::Error { id, message } => {
+                if let Some(job) = jobs.iter_mut().find(|job| job.id == id) {
+                    job.state = JobState::Error;
+                    job.status = format!("Error: {message}");
+                }
+            }
+            Msg::Canceled { id } => {
+                if let Some(job) = jobs.iter_mut().find(|job| job.id == id) {
+                    job.state = JobState::Queued;
+                    job.progress = 0.0;
+                    job.status = "Cancelado".to_string();
+                }
+            }
+            Msg::Finished => finished = true,
+        }
+    }
+    finished
 }
 
 impl Default for App {
@@ -331,11 +451,355 @@ impl Default for App {
     }
 }
 
+impl App {
+    fn show_section_settings(&mut self, ui: &mut egui::Ui) {
+        match self.section {
+            Section::Compactor => {
+                ui.horizontal_top(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label("🎯 Tamaño objetivo (MB)");
+                        ui.add(egui::TextEdit::singleline(&mut self.target_mb).desired_width(80.0));
+                        ui.small("Menor número = menor peso.");
+                    });
+                    ui.add_space(20.0);
+                    ui.vertical(|ui| {
+                        ui.label("📐 Resolución máxima");
+                        egui::ComboBox::from_id_source("max_height")
+                            .width(190.0)
+                            .selected_text(match self.max_height_idx {
+                                0 => "1080p (Full HD)",
+                                1 => "720p (HD)",
+                                _ => "Original (sin cambiar)",
+                            })
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(
+                                    &mut self.max_height_idx,
+                                    0,
+                                    "1080p (Full HD) · recomendado",
+                                );
+                                ui.selectable_value(
+                                    &mut self.max_height_idx,
+                                    1,
+                                    "720p (HD) · más liviano",
+                                );
+                                ui.selectable_value(
+                                    &mut self.max_height_idx,
+                                    2,
+                                    "Original (sin cambiar tamaño)",
+                                );
+                            });
+                        ui.small("Nunca agranda el archivo.");
+                    });
+                    ui.add_space(20.0);
+                    output_dir_control(
+                        ui,
+                        &mut self.out_dir,
+                        "El resultado usa el sufijo «_comp».",
+                    );
+                });
+            }
+            Section::Convert => {
+                ui.horizontal_top(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label("🎬 Videos a");
+                        egui::ComboBox::from_id_source("convert_video_format")
+                            .width(220.0)
+                            .selected_text(self.convert_video_format.label())
+                            .show_ui(ui, |ui| {
+                                for format in VideoFormat::ALL {
+                                    ui.selectable_value(
+                                        &mut self.convert_video_format,
+                                        format,
+                                        format.label(),
+                                    );
+                                }
+                            });
+                        ui.small("Se aplica a todos los videos de la cola.");
+                    });
+                    ui.add_space(20.0);
+                    ui.vertical(|ui| {
+                        ui.label("🖼 Imágenes a");
+                        egui::ComboBox::from_id_source("convert_image_format")
+                            .width(220.0)
+                            .selected_text(self.convert_image_format.label())
+                            .show_ui(ui, |ui| {
+                                for format in ImageFormat::ALL {
+                                    ui.selectable_value(
+                                        &mut self.convert_image_format,
+                                        format,
+                                        format.label(),
+                                    );
+                                }
+                            });
+                        ui.small("Se aplica a todas las imágenes de la cola.");
+                    });
+                });
+                ui.add_space(8.0);
+                output_dir_control(
+                    ui,
+                    &mut self.convert_out_dir,
+                    "El resultado usa el sufijo «_convertido» y nunca reemplaza uno anterior.",
+                );
+            }
+        }
+    }
+
+    fn show_footer(&mut self, ui: &mut egui::Ui) {
+        let converting = self.section == Section::Convert;
+        let jobs = if converting {
+            &self.convert_jobs
+        } else {
+            &self.jobs
+        };
+        let running = if converting {
+            self.convert_running
+        } else {
+            self.running
+        };
+        let done = jobs
+            .iter()
+            .filter(|job| job.state == JobState::Done)
+            .count();
+        let pending = jobs
+            .iter()
+            .filter(|job| job.state == JobState::Queued)
+            .count();
+        let summary = if jobs.is_empty() {
+            "Sin archivos en cola".to_string()
+        } else {
+            format!(
+                "{} archivo(s) · {} listo(s) · {} en cola",
+                jobs.len(),
+                done,
+                pending
+            )
+        };
+
+        ui.horizontal(|ui| {
+            ui.label(summary);
+            if running {
+                ui.spinner();
+                ui.label(if converting {
+                    "Convirtiendo…"
+                } else {
+                    "Comprimiendo…"
+                });
+            }
+            if self.log_path.exists() && ui.button("Ver registro").clicked() {
+                open_file(&self.log_path);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let can_start = !self.busy() && pending > 0 && !self.ffmpeg_missing;
+                let label = if converting {
+                    "Convertir todo"
+                } else {
+                    "Comprimir todo"
+                };
+                if ui
+                    .add_enabled(can_start, egui::Button::new(label))
+                    .clicked()
+                {
+                    if converting {
+                        self.start_convert();
+                    } else {
+                        self.start_run();
+                    }
+                }
+                if ui
+                    .add_enabled(running, egui::Button::new("Cancelar"))
+                    .clicked()
+                {
+                    self.cancel_flag.store(true, Ordering::SeqCst);
+                    self.stop_current_child();
+                }
+            });
+        });
+    }
+
+    fn show_workspace(&mut self, ui: &mut egui::Ui) {
+        let converting = self.section == Section::Convert;
+        let frame = egui::Frame::none()
+            .stroke(egui::Stroke::new(1.5_f32, egui::Color32::from_gray(90)))
+            .rounding(12.0)
+            .inner_margin(egui::Margin::symmetric(20.0, 30.0));
+        let mut selected_files = None;
+        frame.show(ui, |ui| {
+            ui.vertical_centered(|ui| {
+                ui.label(
+                    egui::RichText::new(if converting {
+                        "Arrastra aquí lo que quieras convertir"
+                    } else {
+                        "Arrastra aquí lo que quieras comprimir"
+                    })
+                    .strong(),
+                );
+                ui.label("Puedes mezclar videos e imágenes en la misma cola");
+                ui.small(
+                    "Videos: MP4, MOV, AVI, MKV, M4V, WMV, WEBM · Imágenes: JPG, PNG, WEBP, BMP, TIFF, HEIC",
+                );
+                ui.add_space(4.0);
+                if ui.button("Elegir archivos…").clicked() {
+                    selected_files = rfd::FileDialog::new()
+                        .add_filter(
+                            "Videos e imágenes",
+                            &[
+                                "mp4", "mov", "avi", "mkv", "m4v", "wmv", "webm", "jpg",
+                                "jpeg", "png", "webp", "bmp", "tif", "tiff", "heic",
+                            ],
+                        )
+                        .pick_files();
+                }
+            });
+        });
+        if let Some(files) = selected_files {
+            for file in files {
+                if converting {
+                    self.add_convert_file(file);
+                } else {
+                    self.add_file(file);
+                }
+            }
+        }
+
+        ui.add_space(16.0);
+        let can_edit = !self.busy();
+        let video_label = self.convert_video_format.label();
+        let image_label = self.convert_image_format.label();
+        let target_label = format!("objetivo {} MB", self.target_mb);
+        let jobs = if converting {
+            &mut self.convert_jobs
+        } else {
+            &mut self.jobs
+        };
+        let mut clear_done = false;
+        let mut clear_all = false;
+        if !jobs.is_empty() {
+            ui.horizontal(|ui| {
+                let has_done = jobs
+                    .iter()
+                    .any(|job| matches!(job.state, JobState::Done | JobState::Error));
+                if ui
+                    .add_enabled(
+                        can_edit && has_done,
+                        egui::Button::new("🧹 Quitar terminados"),
+                    )
+                    .clicked()
+                {
+                    clear_done = true;
+                }
+                if ui
+                    .add_enabled(can_edit, egui::Button::new("🗑 Quitar todos"))
+                    .clicked()
+                {
+                    clear_all = true;
+                }
+            });
+            ui.add_space(8.0);
+        }
+
+        let mut to_remove = None;
+        let mut to_open = None;
+        for job in jobs.iter() {
+            let card = egui::Frame::none()
+                .fill(egui::Color32::from_gray(30))
+                .rounding(10.0)
+                .inner_margin(egui::Margin::symmetric(14.0, 12.0));
+            card.show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let icon = match job.kind {
+                        MediaKind::Video => "🎬",
+                        MediaKind::Image => "🖼",
+                    };
+                    ui.label(egui::RichText::new(format!("{icon} {}", job.name)).strong());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.add_enabled(can_edit, egui::Button::new("✕")).clicked() {
+                            to_remove = Some(job.id);
+                        }
+                    });
+                });
+                ui.horizontal(|ui| {
+                    ui.label(
+                        job.orig_bytes
+                            .map(fmt_size)
+                            .unwrap_or_else(|| "…".to_string()),
+                    );
+                    ui.label("→");
+                    if converting {
+                        ui.label(match job.kind {
+                            MediaKind::Video => video_label,
+                            MediaKind::Image => image_label,
+                        });
+                    } else {
+                        ui.label(&target_label);
+                    }
+                });
+                ui.add(egui::ProgressBar::new(job.progress / 100.0).desired_height(6.0));
+                ui.horizontal(|ui| {
+                    if job.state == JobState::Processing {
+                        ui.spinner();
+                    }
+                    ui.label(&job.status);
+                    if let Some(output) =
+                        job.output.as_ref().filter(|_| job.state == JobState::Done)
+                    {
+                        if ui.link("Ver archivo").clicked() {
+                            to_open = Some(output.clone());
+                        }
+                    }
+                });
+            });
+            ui.add_space(10.0);
+        }
+
+        if clear_done {
+            jobs.retain(|job| !matches!(job.state, JobState::Done | JobState::Error));
+        }
+        if clear_all {
+            jobs.clear();
+        }
+        if let Some(id) = to_remove {
+            jobs.retain(|job| job.id != id);
+        }
+        if let Some(path) = to_open {
+            open_containing_folder(&path);
+        }
+    }
+}
+
+fn output_dir_control(ui: &mut egui::Ui, out_dir: &mut Option<PathBuf>, help: &str) {
+    ui.vertical(|ui| {
+        ui.label("📁 Carpeta de salida");
+        ui.horizontal(|ui| {
+            let mut text = out_dir
+                .as_ref()
+                .map(|path| path.to_string_lossy().to_string())
+                .unwrap_or_else(|| "Misma carpeta del original".to_string());
+            ui.add(
+                egui::TextEdit::singleline(&mut text)
+                    .desired_width(190.0)
+                    .interactive(false),
+            );
+            if ui.button("Elegir…").clicked() {
+                if let Some(directory) = rfd::FileDialog::new().pick_folder() {
+                    *out_dir = Some(directory);
+                }
+            }
+            if ui.button("↺").clicked() {
+                *out_dir = None;
+            }
+        });
+        ui.small(help);
+    });
+}
+
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // R2D2 usa una identidad visual oscura consistente. Forzarla aquí evita
+        // mezclar paneles claros del tema de Windows con tarjetas oscuras fijas.
+        ctx.set_visuals(egui::Visuals::dark());
         self.poll();
         self.ensure_logo(ctx);
-        if self.running || self.update_in_progress() {
+        if self.busy() || self.update_in_progress() {
             ctx.request_repaint_after(Duration::from_millis(120));
         }
 
@@ -347,8 +811,11 @@ impl eframe::App for App {
                 .filter_map(|f| f.path.clone())
                 .collect()
         });
-        for p in dropped {
-            self.add_file(p);
+        for path in dropped {
+            match self.section {
+                Section::Compactor => self.add_file(path),
+                Section::Convert => self.add_convert_file(path),
+            }
         }
 
         let logo_id = self.logo.as_ref().map(|t| t.id());
@@ -362,15 +829,15 @@ impl eframe::App for App {
                     )));
                     ui.add_space(4.0);
                 }
-                ui.heading("R2D2 Compactor");
+                ui.heading("R2D2");
+                if cfg!(feature = "test-build") {
+                    ui.colored_label(egui::Color32::from_rgb(251, 191, 36), "MODO PRUEBA");
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.weak(format!("v{}", update::current_version()));
                 });
             });
-            ui.label(
-                "Reduce el peso de videos e imágenes de evidencia antes de subirlos. \
-                 Arrastra los archivos, define el tamaño objetivo y comprime.",
-            );
+            ui.label("Tu herramienta local para comprimir y convertir archivos con FFmpeg.");
             if self.ffmpeg_missing {
                 ui.colored_label(
                     egui::Color32::from_rgb(248, 113, 113),
@@ -380,271 +847,26 @@ impl eframe::App for App {
             }
             self.show_update_banner(ui);
             ui.separator();
-
-            ui.horizontal_top(|ui| {
-                // --- Tamaño objetivo ---
-                ui.vertical(|ui| {
-                    ui.label("🎯 Tamaño objetivo (MB)")
-                        .on_hover_text("Peso máximo que tendrá cada archivo comprimido.");
-                    ui.add(egui::TextEdit::singleline(&mut self.target_mb).desired_width(80.0));
-                    ui.small("Menor número = más liviano,\npero algo menos de calidad.");
-                });
-                ui.add_space(20.0);
-
-                // --- Resolución máxima ---
-                ui.vertical(|ui| {
-                    ui.label("📐 Resolución máxima")
-                        .on_hover_text("Reduce las dimensiones para ahorrar peso. Nunca agranda.");
-                    egui::ComboBox::from_id_source("max_height")
-                        .width(180.0)
-                        .selected_text(match self.max_height_idx {
-                            0 => "1080p (Full HD)",
-                            1 => "720p (HD)",
-                            _ => "Original (sin cambiar)",
-                        })
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(
-                                &mut self.max_height_idx,
-                                0,
-                                "1080p (Full HD) · recomendado",
-                            );
-                            ui.selectable_value(
-                                &mut self.max_height_idx,
-                                1,
-                                "720p (HD) · más liviano",
-                            );
-                            ui.selectable_value(
-                                &mut self.max_height_idx,
-                                2,
-                                "Original (sin cambiar tamaño)",
-                            );
-                        });
-                    ui.small("Si la fuente ya es menor,\nse deja como está.");
-                });
-                ui.add_space(20.0);
-
-                // --- Carpeta de salida ---
-                ui.vertical(|ui| {
-                    ui.label("📁 Carpeta de salida")
-                        .on_hover_text("Dónde se guardan los archivos comprimidos.");
-                    ui.horizontal(|ui| {
-                        let text = self
-                            .out_dir
-                            .as_ref()
-                            .map(|p| p.to_string_lossy().to_string())
-                            .unwrap_or_else(|| "Misma carpeta del original".to_string());
-                        ui.add(
-                            egui::TextEdit::singleline(&mut text.clone())
-                                .desired_width(220.0)
-                                .interactive(false),
-                        );
-                        if ui.button("Elegir…").clicked() {
-                            if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                                self.out_dir = Some(dir);
-                            }
-                        }
-                        if ui
-                            .button("↺")
-                            .on_hover_text("Volver a la carpeta del original")
-                            .clicked()
-                        {
-                            self.out_dir = None;
-                        }
-                    });
-                    ui.small("El original no se modifica;\nse crea una copia con sufijo «_comp».");
+            let can_switch = !self.busy();
+            ui.add_enabled_ui(can_switch, |ui| {
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut self.section, Section::Compactor, "🗜 Compactor");
+                    ui.selectable_value(&mut self.section, Section::Convert, "🔄 Convert");
                 });
             });
+            ui.separator();
+            ui.add_enabled_ui(can_switch, |ui| self.show_section_settings(ui));
             ui.add_space(10.0);
         });
 
         egui::TopBottomPanel::bottom("footer").show(ctx, |ui| {
             ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                let done = self
-                    .jobs
-                    .iter()
-                    .filter(|j| j.state == JobState::Done)
-                    .count();
-                let pending = self
-                    .jobs
-                    .iter()
-                    .filter(|j| j.state == JobState::Queued)
-                    .count();
-                let summary = if self.jobs.is_empty() {
-                    "Sin archivos en cola".to_string()
-                } else {
-                    format!(
-                        "{} archivo(s) · {} listo(s) · {} en cola",
-                        self.jobs.len(),
-                        done,
-                        pending
-                    )
-                };
-                ui.label(summary);
-                if self.running {
-                    ui.spinner();
-                    ui.label("Procesando…");
-                }
-                if self.log_path.exists()
-                    && ui
-                        .button("Ver registro")
-                        .on_hover_text("Abre el registro técnico de la última compresión (FFmpeg)")
-                        .clicked()
-                {
-                    open_file(&self.log_path);
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let can_run = !self.running && pending > 0 && !self.ffmpeg_missing;
-                    if ui
-                        .add_enabled(can_run, egui::Button::new("Comprimir todo"))
-                        .clicked()
-                    {
-                        self.start_run();
-                    }
-                    if ui
-                        .add_enabled(self.running, egui::Button::new("Cancelar"))
-                        .clicked()
-                    {
-                        self.cancel_flag.store(true, Ordering::SeqCst);
-                        self.stop_current_child();
-                    }
-                });
-            });
+            self.show_footer(ui);
             ui.add_space(6.0);
         });
 
         egui::CentralPanel::default().show(ctx, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                let frame = egui::Frame::none()
-                    .stroke(egui::Stroke::new(1.5, egui::Color32::from_gray(90)))
-                    .rounding(12.0)
-                    .inner_margin(egui::Margin::symmetric(20.0, 30.0));
-                frame.show(ui, |ui| {
-                    ui.vertical_centered(|ui| {
-                        ui.label(
-                            egui::RichText::new("Arrastra aquí tus videos o imágenes").strong(),
-                        );
-                        ui.label("o usa el botón para elegirlos");
-                        ui.small("Videos: MP4, MOV, AVI, MKV, M4V, WMV  ·  Imágenes: JPG, PNG, WEBP, BMP, TIFF");
-                        ui.add_space(4.0);
-                        if ui.button("Elegir archivos…").clicked() {
-                            if let Some(files) = rfd::FileDialog::new()
-                                .add_filter(
-                                    "Videos e imágenes",
-                                    &[
-                                        "mp4", "mov", "avi", "mkv", "m4v", "wmv", "jpg", "jpeg",
-                                        "png", "webp", "bmp", "tif", "tiff", "heic",
-                                    ],
-                                )
-                                .pick_files()
-                            {
-                                for f in files {
-                                    self.add_file(f);
-                                }
-                            }
-                        }
-                    });
-                });
-
-                ui.add_space(16.0);
-
-                // Barra de acciones masivas (evita borrar archivo por archivo).
-                let mut clear_done = false;
-                let mut clear_all = false;
-                if !self.jobs.is_empty() {
-                    ui.horizontal(|ui| {
-                        let has_done = self
-                            .jobs
-                            .iter()
-                            .any(|j| matches!(j.state, JobState::Done | JobState::Error));
-                        let removable =
-                            self.jobs.iter().any(|j| j.state != JobState::Processing);
-                        if ui
-                            .add_enabled(has_done, egui::Button::new("🧹 Quitar terminados"))
-                            .on_hover_text("Quita de la lista los que ya se comprimieron o fallaron")
-                            .clicked()
-                        {
-                            clear_done = true;
-                        }
-                        if ui
-                            .add_enabled(removable, egui::Button::new("🗑 Quitar todos"))
-                            .on_hover_text("Vacía la lista (los que se están comprimiendo se conservan)")
-                            .clicked()
-                        {
-                            clear_all = true;
-                        }
-                    });
-                    ui.add_space(8.0);
-                }
-
-                let mut to_remove: Option<u64> = None;
-                let mut to_open: Option<PathBuf> = None;
-
-                for job in &self.jobs {
-                    let frame = egui::Frame::none()
-                        .fill(egui::Color32::from_gray(30))
-                        .rounding(10.0)
-                        .inner_margin(egui::Margin::symmetric(14.0, 12.0));
-                    frame.show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            let icon = match job.kind {
-                                MediaKind::Video => "🎬",
-                                MediaKind::Image => "🖼",
-                            };
-                            ui.label(egui::RichText::new(format!("{icon} {}", job.name)).strong());
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if job.state != JobState::Processing
-                                        && ui.small_button("✕").clicked()
-                                    {
-                                        to_remove = Some(job.id);
-                                    }
-                                },
-                            );
-                        });
-                        ui.horizontal(|ui| {
-                            let orig = job
-                                .orig_bytes
-                                .map(fmt_size)
-                                .unwrap_or_else(|| "…".to_string());
-                            ui.label(orig);
-                            ui.label("→");
-                            ui.label(format!("objetivo {} MB", self.target_mb));
-                        });
-                        ui.add(egui::ProgressBar::new(job.progress / 100.0).desired_height(6.0));
-                        ui.horizontal(|ui| {
-                            if job.state == JobState::Processing {
-                                ui.spinner();
-                            }
-                            ui.label(&job.status);
-                            if job.state == JobState::Done {
-                                if let Some(out) = &job.output {
-                                    if ui.link("Ver archivo").clicked() {
-                                        to_open = Some(out.clone());
-                                    }
-                                }
-                            }
-                        });
-                    });
-                    ui.add_space(10.0);
-                }
-
-                if clear_done {
-                    self.jobs
-                        .retain(|j| !matches!(j.state, JobState::Done | JobState::Error));
-                }
-                if clear_all {
-                    // Conserva solo los que se están comprimiendo en este momento.
-                    self.jobs.retain(|j| j.state == JobState::Processing);
-                }
-                if let Some(id) = to_remove {
-                    self.jobs.retain(|j| j.id != id);
-                }
-                if let Some(path) = to_open {
-                    open_containing_folder(&path);
-                }
-            });
+            egui::ScrollArea::vertical().show(ui, |ui| self.show_workspace(ui));
         });
     }
 

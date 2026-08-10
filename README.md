@@ -1,8 +1,8 @@
-# R2D2 Compactor (Rust + egui)
+# R2D2 — Compactor + Convert (Rust + egui)
 
-App de escritorio **nativa** para comprimir **videos e imágenes** de evidencia pesados antes de subirlos a Echo. Herramienta totalmente independiente del proyecto Laravel: el inspector la abre, arrastra los archivos, los comprime y sube el resultado a mano.
+App de escritorio **nativa** con dos herramientas locales: **Compactor** reduce el peso de videos e imágenes y **Convert** cambia su formato. No usa servicios web ni sube los archivos a ningún servidor: todo se procesa en la máquina con FFmpeg.
 
-Cero JavaScript, cero webview, cero runtime que instalar. Es un binario nativo (Rust + [egui](https://github.com/emilk/egui)/eframe) que usa **FFmpeg** (incluido en la descarga) como motor de compresión.
+Cero JavaScript, cero webview, cero runtime que instalar. Es un binario nativo (Rust + [egui](https://github.com/emilk/egui)/eframe) que usa **FFmpeg** (incluido en la descarga) como motor de procesamiento.
 
 ## Para usuarios (tus compañeros)
 
@@ -12,6 +12,8 @@ Cero JavaScript, cero webview, cero runtime que instalar. Es un binario nativo (
 Alternativa **portable**: el `r2d2-compactor-windows-amd64.zip` — descomprimir completo y abrir `r2d2-compactor.exe` (manteniendo el `.exe` y la carpeta `ffmpeg/` juntos).
 
 📖 **Guía de usuario completa (paso a paso, con solución de problemas):** [`docs/GUIA-DE-USUARIO.md`](docs/GUIA-DE-USUARIO.md)
+
+🛡️ **Si Windows bloquea el ejecutable:** [`docs/WINDOWS-SEGURIDAD.md`](docs/WINDOWS-SEGURIDAD.md)
 
 ### Actualizaciones automáticas
 
@@ -25,10 +27,18 @@ Al abrir, la app comprueba sola si hay una versión más reciente. Si la hay, mu
 
 ## Uso
 
-1. Arrastra uno o varios archivos a la ventana (o usa "Elegir archivos…"). Puedes mezclar videos e imágenes.
-2. Ajusta el **tamaño objetivo** (MB) y la **resolución máxima** si quieres.
-3. Por defecto guarda junto al original con el sufijo `_comp` (`.mp4` para video, `.jpg` para imagen); o elige otra carpeta de salida. El original **no se modifica**.
-4. **Comprimir todo**. Al terminar, "Ver archivo" abre la carpeta con el resultado.
+1. Elige la pestaña **Compactor** o **Convert**.
+2. Arrastra uno o varios archivos a la ventana (o usa "Elegir archivos…"). Puedes mezclar videos e imágenes.
+3. En Compactor, ajusta el tamaño y la resolución. En Convert, elige un formato destino para videos y otro para imágenes.
+4. Elige una carpeta de salida o conserva la carpeta del original. Los originales **no se modifican**.
+5. Pulsa **Comprimir todo** o **Convertir todo**. Al terminar, "Ver archivo" abre la carpeta con el resultado.
+
+### Formatos de Convert
+
+- Videos: MP4, MKV, MOV, WebM y AVI.
+- Imágenes: JPG, PNG, WebP, BMP y TIFF.
+
+Las conversiones usan el sufijo `_convertido`. Si ese nombre ya existe, R2D2 añade `_2`, `_3`, etc., en vez de reemplazarlo.
 
 ---
 

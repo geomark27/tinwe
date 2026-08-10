@@ -1,6 +1,11 @@
-# Guía de usuario — R2D2 Compactor
+# Guía de usuario — R2D2
 
-Herramienta para **reducir el peso de videos e imágenes de evidencia** antes de subirlos, sin perder calidad de forma notoria. Es un programa de escritorio para Windows: se abre, arrastras los archivos y los comprime.
+Herramienta local para **comprimir y convertir videos e imágenes**. Todo ocurre en tu computadora con FFmpeg: los archivos no se suben a una web y no hay límites ni pagos por conversión.
+
+R2D2 está dividido en dos pestañas:
+
+- **Compactor:** reduce el peso de los archivos.
+- **Convert:** cambia videos e imágenes de un formato a otro.
 
 ---
 
@@ -10,17 +15,17 @@ Herramienta para **reducir el peso de videos e imágenes de evidencia** antes de
    **https://github.com/geomark27/r2d2-compactor/releases**
 2. En la versión más reciente, descarga el **instalador**: **`r2d2-compactor-setup.exe`**.
 3. Ábrelo con doble clic y sigue el asistente: **Siguiente → elige la carpeta (o deja la sugerida) → Instalar → Finalizar**. El instalador ya trae todo lo necesario (FFmpeg incluido); no hay que descargar nada más.
-4. ¡Listo! Al finalizar puedes dejar marcada la casilla "Ejecutar R2D2 Compactor" para abrirlo de una vez.
+4. ¡Listo! Al finalizar puedes dejar marcada la casilla "Ejecutar R2D2" para abrirlo de una vez.
 
 > La primera vez, Windows puede mostrar un aviso de seguridad ("Windows protegió tu PC"). Es normal en programas nuevos: haz clic en **"Más información" → "Ejecutar de todas formas"**.
 
 ### Abrirlo desde el buscador de Windows
 
-La instalación crea el acceso en el menú Inicio: pulsa la tecla **Windows** y escribe **`r2d2`** — aparecerá "R2D2 Compactor" para abrirlo directo.
+La instalación crea el acceso en el menú Inicio: pulsa la tecla **Windows** y escribe **`r2d2`** — aparecerá "R2D2" para abrirlo directo.
 
 ### Desinstalar
 
-Como cualquier programa: **Configuración → Aplicaciones → R2D2 Compactor → Desinstalar**.
+Como cualquier programa: **Configuración → Aplicaciones → R2D2 → Desinstalar**.
 
 ### Alternativa portable (sin instalador)
 
@@ -29,6 +34,8 @@ Si prefieres no instalar nada, en la misma página hay un **`r2d2-compactor-wind
 ---
 
 ## 2. La ventana explicada
+
+En la parte superior puedes cambiar entre **Compactor** y **Convert**. Cada pestaña conserva su propia cola de archivos y sus propios ajustes.
 
 Cuando abres el programa verás estos controles en la parte de arriba:
 
@@ -78,14 +85,28 @@ Quitar un archivo de la lista **no borra nada de tu disco**; solo lo saca de la 
 
 ## 4. Formatos soportados
 
-- **Videos:** MP4, MOV, AVI, MKV, M4V, WMV
+- **Videos:** MP4, MOV, AVI, MKV, M4V, WMV, WebM
 - **Imágenes:** JPG, PNG, WEBP, BMP, TIFF
 
 Las imágenes se comprimen buscando automáticamente la mejor calidad que quepa dentro del tamaño objetivo que elegiste.
 
 ---
 
-## 5. Actualizaciones automáticas
+## 5. Cómo convertir formatos
+
+1. Abre la pestaña **Convert**.
+2. En **Videos a**, elige MP4, MKV, MOV, WebM o AVI.
+3. En **Imágenes a**, elige JPG, PNG, WebP, BMP o TIFF.
+4. Arrastra todos los archivos que quieras convertir. Puedes mezclar videos e imágenes: R2D2 aplicará a cada uno el formato correspondiente.
+5. Elige la carpeta de salida y pulsa **Convertir todo**.
+
+Los resultados usan el sufijo `_convertido`: por ejemplo, `grabacion.mov` se convierte en `grabacion_convertido.mp4`. Si el nombre ya existe, se crea `grabacion_convertido_2.mp4` y no se reemplaza el anterior.
+
+La conversión de video mantiene la resolución y busca buena calidad y compatibilidad. PNG y TIFF son apropiados cuando importa conservar la imagen sin pérdida; JPG y WebP suelen producir archivos más pequeños.
+
+---
+
+## 6. Actualizaciones automáticas
 
 No tienes que estar pendiente de descargar versiones nuevas. **Cada vez que abres el programa**, revisa solo si hay una versión más reciente:
 
@@ -97,7 +118,7 @@ No necesitas volver a descargar el `.zip` ni tocar la carpeta `ffmpeg`.
 
 ---
 
-## 6. Problemas frecuentes
+## 7. Problemas frecuentes
 
 **Aparece un mensaje rojo: "No se encontró FFmpeg".**
 Significa que el programa no encuentra la carpeta `ffmpeg` que debe estar junto a él.
@@ -112,6 +133,11 @@ Si ni con la máxima compresión se logra, el programa lo avisa. Prueba eligiend
 
 **Windows bloquea el programa al abrirlo.**
 Es el aviso normal de SmartScreen para programas nuevos: **"Más información" → "Ejecutar de todas formas"**.
+
+Si el mensaje menciona **Control inteligente de aplicaciones (Smart App Control)**,
+consulta la guía de diagnóstico y comandos seguros:
+[`WINDOWS-SEGURIDAD.md`](WINDOWS-SEGURIDAD.md). Smart App Control no permite una
+excepción únicamente para R2D2; no desactives protecciones sin entender el alcance.
 
 ---
 
