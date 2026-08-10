@@ -494,6 +494,7 @@ impl App {
                     output_dir_control(
                         ui,
                         &mut self.out_dir,
+                        180.0,
                         "El resultado usa el sufijo «_comp».",
                     );
                 });
@@ -503,7 +504,7 @@ impl App {
                     ui.vertical(|ui| {
                         ui.label("🎬 Videos a");
                         egui::ComboBox::from_id_source("convert_video_format")
-                            .width(220.0)
+                            .width(175.0)
                             .selected_text(self.convert_video_format.label())
                             .show_ui(ui, |ui| {
                                 for format in VideoFormat::ALL {
@@ -520,7 +521,7 @@ impl App {
                     ui.vertical(|ui| {
                         ui.label("🖼 Imágenes a");
                         egui::ComboBox::from_id_source("convert_image_format")
-                            .width(220.0)
+                            .width(175.0)
                             .selected_text(self.convert_image_format.label())
                             .show_ui(ui, |ui| {
                                 for format in ImageFormat::ALL {
@@ -533,13 +534,14 @@ impl App {
                             });
                         ui.small("Se aplica a todas las imágenes de la cola.");
                     });
+                    ui.add_space(20.0);
+                    output_dir_control(
+                        ui,
+                        &mut self.convert_out_dir,
+                        150.0,
+                        "El resultado usa el sufijo «_convertido».",
+                    );
                 });
-                ui.add_space(8.0);
-                output_dir_control(
-                    ui,
-                    &mut self.convert_out_dir,
-                    "El resultado usa el sufijo «_convertido» y nunca reemplaza uno anterior.",
-                );
             }
         }
     }
@@ -766,7 +768,7 @@ impl App {
     }
 }
 
-fn output_dir_control(ui: &mut egui::Ui, out_dir: &mut Option<PathBuf>, help: &str) {
+fn output_dir_control(ui: &mut egui::Ui, out_dir: &mut Option<PathBuf>, width: f32, help: &str) {
     ui.vertical(|ui| {
         ui.label("📁 Carpeta de salida");
         ui.horizontal(|ui| {
@@ -776,7 +778,7 @@ fn output_dir_control(ui: &mut egui::Ui, out_dir: &mut Option<PathBuf>, help: &s
                 .unwrap_or_else(|| "Misma carpeta del original".to_string());
             ui.add(
                 egui::TextEdit::singleline(&mut text)
-                    .desired_width(190.0)
+                    .desired_width(width)
                     .interactive(false),
             );
             if ui.button("Elegir…").clicked() {
