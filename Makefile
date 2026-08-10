@@ -101,7 +101,13 @@ dist-pkg: build-windows
 # Arma el .zip de distribución de Windows (versión "portable").
 .PHONY: dist-windows
 dist-windows: dist-pkg
-	@( cd dist/pkg && zip -qr ../$(BINARY)-windows-amd64.zip . )
+	@if command -v zip >/dev/null; then \
+		( cd dist/pkg && zip -qr ../$(BINARY)-windows-amd64.zip . ); \
+	elif command -v jar >/dev/null; then \
+		jar --create --file dist/$(BINARY)-windows-amd64.zip --no-manifest -C dist/pkg .; \
+	else \
+		echo "$(RED)Falta zip (o Java jar) para empaquetar.$(NC)"; exit 1; \
+	fi
 	@echo "$(GREEN)✓ dist/$(BINARY)-windows-amd64.zip (app + FFmpeg incluido)$(NC)"
 
 # Arma el instalador de Windows (asistente NSIS: elegir carpeta, siguiente…).
@@ -154,7 +160,9 @@ version:
 _release: lint
 	@if [ ! -f $(VENDOR)/ffmpeg.exe ]; then \
 		echo "$(RED)Falta FFmpeg. Corre primero: make vendor-ffmpeg$(NC)"; exit 1; fi
-	@CURRENT="$(VERSION)"; \
+	@if [ -n "$$(git status --porcelain)" ]; then \
+		echo "$(RED)El repositorio tiene cambios sin commit. Confírmalos antes del release.$(NC)"; exit 1; fi
+	@set -eu; CURRENT="$(VERSION)"; \
 	MAJOR=$$(echo $$CURRENT | cut -d. -f1); \
 	MINOR=$$(echo $$CURRENT | cut -d. -f2); \
 	PATCH=$$(echo $$CURRENT | cut -d. -f3); \
@@ -164,6 +172,8 @@ _release: lint
 		*)     PATCH=$$((PATCH+1));; \
 	esac; \
 	NEW="$$MAJOR.$$MINOR.$$PATCH"; TAG="v$$NEW"; \
+	if git rev-parse "$$TAG" >/dev/null 2>&1; then \
+		echo "$(RED)El tag $$TAG ya existe; release cancelado.$(NC)"; exit 1; fi; \
 	echo "$(YELLOW)Release: v$$CURRENT → $$TAG$(NC)"; \
 	sed -i "0,/^version = \".*\"/s//version = \"$$NEW\"/" Cargo.toml; \
 	echo "$(YELLOW)[1/5]$(NC) Compilando binarios + zip + instalador de Windows..."; \
