@@ -4,7 +4,7 @@ branch: feature/proteccion-archivos
 type: feat
 author: Marcos Ramos Jacome
 agents: claude:orquestador, claude-sonnet:integracion, opencode:verificacion
-pr: pending
+pr: "#1"
 version: unreleased
 ---
 
