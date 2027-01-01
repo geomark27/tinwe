@@ -1,4 +1,4 @@
-//! R2D2: herramienta local para comprimir y convertir archivos con FFmpeg.
+//! TINWE: herramienta local para comprimir y convertir archivos con FFmpeg.
 //!
 //! Punto de entrada: configura la ventana nativa y arranca la app egui.
 
@@ -39,9 +39,9 @@ fn main() -> eframe::Result<()> {
         ..Default::default()
     };
     let title = if cfg!(feature = "test-build") {
-        "R2D2 Test"
+        "TINWE Test"
     } else {
-        "R2D2"
+        "TINWE"
     };
     eframe::run_native(title, options, Box::new(|_cc| Box::new(App::new())))
 }

@@ -1,11 +1,11 @@
-; Instalador de R2D2 Compactor (NSIS 3, interfaz MUI2 en español).
+; Instalador de TINWE (NSIS 3, interfaz MUI2 en español).
 ;
 ; Se compila desde el Makefile con:
-;   makensis -DVERSION=x.y.z -DPKG_DIR=dist/pkg -DOUTFILE=dist/r2d2-compactor-setup.exe \
+;   makensis -DVERSION=x.y.z -DPKG_DIR=dist/pkg -DOUTFILE=dist/tinwe-setup.exe \
 ;            [-DAPP_ICO=ruta/icon.ico] installer/installer.nsi
 ;
 ; Instala POR USUARIO (sin permisos de administrador) en
-; $LOCALAPPDATA\Programs\R2D2 Compactor — igual que VS Code/Chrome/Discord.
+; $LOCALAPPDATA\Programs\TINWE — igual que VS Code/Chrome/Discord.
 ; Esto es deliberado: la auto-actualización de la app reemplaza el .exe en su
 ; sitio, y en Program Files eso fallaría por permisos.
 
@@ -13,18 +13,18 @@ Unicode true
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
 
-!define APP_NAME "R2D2"
-!define APP_EXE "r2d2-compactor.exe"
-!define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\R2D2Compactor"
+!define APP_NAME "TINWE"
+!define APP_EXE "tinwe.exe"
+!define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\TINWE"
 
 Name "${APP_NAME} v${VERSION}"
 OutFile "${OUTFILE}"
 ; Default en la raíz de C: (decisión del proyecto). Nota: Windows permite a los
 ; usuarios crear carpetas ahí sin admin; si una política corporativa lo bloquea,
 ; la validación DirLeave lo detecta y sugiere otra carpeta.
-InstallDir "C:\r2d2-compactor"
+InstallDir "C:\tinwe"
 ; Recuerda la carpeta si se reinstala/actualiza.
-InstallDirRegKey HKCU "Software\R2D2Compactor" "InstallDir"
+InstallDirRegKey HKCU "Software\TINWE" "InstallDir"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
@@ -85,13 +85,11 @@ Section "Instalar"
   SetOutPath "$INSTDIR\ffmpeg"
   File /r "${PKG_DIR}/ffmpeg/"
 
-  ; Limpia el nombre usado por versiones anteriores y crea el acceso actual.
-  Delete "$SMPROGRAMS\R2D2 Compactor.lnk"
   CreateShortCut "$SMPROGRAMS\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0
 
   ; Desinstalador + entrada en "Agregar o quitar programas".
   WriteUninstaller "$INSTDIR\uninstall.exe"
-  WriteRegStr HKCU "Software\R2D2Compactor" "InstallDir" "$INSTDIR"
+  WriteRegStr HKCU "Software\TINWE" "InstallDir" "$INSTDIR"
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayName" "${APP_NAME}"
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UNINST_KEY}" "Publisher" "${APP_NAME}"
@@ -112,7 +110,6 @@ Section "Uninstall"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\${APP_NAME}.lnk"
-  Delete "$SMPROGRAMS\R2D2 Compactor.lnk"
   DeleteRegKey HKCU "${UNINST_KEY}"
-  DeleteRegKey HKCU "Software\R2D2Compactor"
+  DeleteRegKey HKCU "Software\TINWE"
 SectionEnd

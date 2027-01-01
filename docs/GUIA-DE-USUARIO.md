@@ -1,8 +1,8 @@
-# Guía de usuario — R2D2
+# Guía de usuario — TINWE
 
 Herramienta local para **comprimir y convertir videos e imágenes**. Todo ocurre en tu computadora con FFmpeg: los archivos no se suben a una web y no hay límites ni pagos por conversión.
 
-R2D2 está dividido en dos pestañas:
+TINWE está dividido en dos pestañas:
 
 - **Compactor:** reduce el peso de los archivos.
 - **Convert:** cambia videos e imágenes de un formato a otro.
@@ -12,24 +12,24 @@ R2D2 está dividido en dos pestañas:
 ## 1. Instalación (una sola vez)
 
 1. Entra a la página de descargas del proyecto:
-   **https://github.com/geomark27/r2d2-compactor/releases**
-2. En la versión más reciente, descarga el **instalador**: **`r2d2-compactor-setup.exe`**.
+   **https://github.com/geomark27/tinwe/releases**
+2. En la versión más reciente, descarga el **instalador**: **`tinwe-setup.exe`**.
 3. Ábrelo con doble clic y sigue el asistente: **Siguiente → elige la carpeta (o deja la sugerida) → Instalar → Finalizar**. El instalador ya trae todo lo necesario (FFmpeg incluido); no hay que descargar nada más.
-4. ¡Listo! Al finalizar puedes dejar marcada la casilla "Ejecutar R2D2" para abrirlo de una vez.
+4. ¡Listo! Al finalizar puedes dejar marcada la casilla "Ejecutar TINWE" para abrirlo de una vez.
 
 > La primera vez, Windows puede mostrar un aviso de seguridad ("Windows protegió tu PC"). Es normal en programas nuevos: haz clic en **"Más información" → "Ejecutar de todas formas"**.
 
 ### Abrirlo desde el buscador de Windows
 
-La instalación crea el acceso en el menú Inicio: pulsa la tecla **Windows** y escribe **`r2d2`** — aparecerá "R2D2" para abrirlo directo.
+La instalación crea el acceso en el menú Inicio: pulsa la tecla **Windows** y escribe **`tinwe`** — aparecerá "TINWE" para abrirlo directo.
 
 ### Desinstalar
 
-Como cualquier programa: **Configuración → Aplicaciones → R2D2 → Desinstalar**.
+Como cualquier programa: **Configuración → Aplicaciones → TINWE → Desinstalar**.
 
 ### Alternativa portable (sin instalador)
 
-Si prefieres no instalar nada, en la misma página hay un **`r2d2-compactor-windows-amd64.zip`**: descomprímelo completo en cualquier carpeta y abre `r2d2-compactor.exe`. En ese caso, **no separes** el `.exe` de la carpeta `ffmpeg` que viene junto a él.
+Si prefieres no instalar nada, en la misma página hay un **`tinwe-windows-amd64.zip`**: descomprímelo completo en cualquier carpeta y abre `tinwe.exe`. En ese caso, **no separes** el `.exe` de la carpeta `ffmpeg` que viene junto a él.
 
 ---
 
@@ -97,7 +97,7 @@ Las imágenes se comprimen buscando automáticamente la mejor calidad que quepa 
 1. Abre la pestaña **Convert**.
 2. En **Videos a**, elige MP4, MKV, MOV, WebM o AVI.
 3. En **Imágenes a**, elige JPG, PNG, WebP, BMP o TIFF.
-4. Arrastra todos los archivos que quieras convertir. Puedes mezclar videos e imágenes: R2D2 aplicará a cada uno el formato correspondiente.
+4. Arrastra todos los archivos que quieras convertir. Puedes mezclar videos e imágenes: TINWE aplicará a cada uno el formato correspondiente.
 5. Elige la carpeta de salida y pulsa **Convertir todo**.
 
 Los resultados usan el sufijo `_convertido`: por ejemplo, `grabacion.mov` se convierte en `grabacion_convertido.mp4`. Si el nombre ya existe, se crea `grabacion_convertido_2.mp4` y no se reemplaza el anterior.
@@ -122,7 +122,7 @@ No necesitas volver a descargar el `.zip` ni tocar la carpeta `ffmpeg`.
 
 **Aparece un mensaje rojo: "No se encontró FFmpeg".**
 Significa que el programa no encuentra la carpeta `ffmpeg` que debe estar junto a él.
-- Si lo instalaste con el **instalador**: vuelve a ejecutar `r2d2-compactor-setup.exe` (reinstala encima y repone lo que falte).
+- Si lo instalaste con el **instalador**: vuelve a ejecutar `tinwe-setup.exe` (reinstala encima y repone lo que falte).
 - Si usas la versión **portable** (zip): vuelve a descomprimir el `.zip` completo y abre el `.exe` desde ahí, con la carpeta `ffmpeg` al lado; no muevas el `.exe` solo.
 
 **Un video muy largo no baja al tamaño que puse.**
@@ -137,7 +137,7 @@ Es el aviso normal de SmartScreen para programas nuevos: **"Más información" �
 Si el mensaje menciona **Control inteligente de aplicaciones (Smart App Control)**,
 consulta la guía de diagnóstico y comandos seguros:
 [`WINDOWS-SEGURIDAD.md`](WINDOWS-SEGURIDAD.md). Smart App Control no permite una
-excepción únicamente para R2D2; no desactives protecciones sin entender el alcance.
+excepción únicamente para TINWE; no desactives protecciones sin entender el alcance.
 
 ---
 

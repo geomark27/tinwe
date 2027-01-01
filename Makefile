@@ -1,8 +1,8 @@
 # ================================================================
-#  r2d2-compactor - Makefile
+#  tinwe - Makefile
 # ================================================================
 
-BINARY      = r2d2-compactor
+BINARY      = tinwe
 CARGO       = cargo
 WIN_TARGET  = x86_64-pc-windows-gnu
 VENDOR      = vendor/ffmpeg-win
@@ -24,12 +24,12 @@ NC=\033[0m
 .PHONY: help
 help:
 	@echo ""
-	@echo "$(CYAN)  R2D2 - Compactor + Convert (v$(VERSION))$(NC)"
+	@echo "$(CYAN)  TINWE - Compactor + Convert (v$(VERSION))$(NC)"
 	@echo ""
 	@echo "$(YELLOW)  🔨 Build & Run:$(NC)"
 	@echo "    build           Compila release nativo (Linux, para probar en dev)"
 	@echo "    build-windows   Cross-compila el .exe de Windows ($(WIN_TARGET))"
-	@echo "    test-windows    Genera dist/r2d2-test.exe aislado de la app oficial"
+	@echo "    test-windows    Genera dist/tinwe-test.exe aislado de la app oficial"
 	@echo "    vendor-ffmpeg   Descarga FFmpeg de Windows a vendor/ (una vez)"
 	@echo "    dist-windows    Arma el .zip de Windows (app + FFmpeg incluido)"
 	@echo "    dist-installer  Arma el instalador setup.exe (asistente NSIS)"
@@ -43,6 +43,7 @@ help:
 	@echo ""
 	@echo "$(YELLOW)  🚀 Release:$(NC)"
 	@echo "    version         Muestra la versión actual"
+	@echo "    release-current Publica la versión actual sin incrementarla"
 	@echo "    release         Bump patch  + build + checksums + tag + GitHub Release"
 	@echo "    release-minor   Bump minor  + ..."
 	@echo "    release-major   Bump major  + ..."
@@ -69,11 +70,11 @@ build-windows:
 
 .PHONY: test-windows
 test-windows:
-	@echo "$(YELLOW)Compilando R2D2 Test para Windows...$(NC)"
+	@echo "$(YELLOW)Compilando TINWE Test para Windows...$(NC)"
 	@$(CARGO) build --release --target $(WIN_TARGET) --features test-build
 	@mkdir -p dist
-	@cp target/$(WIN_TARGET)/release/$(BINARY).exe dist/r2d2-test.exe
-	@echo "$(GREEN)✓ dist/r2d2-test.exe (portable, sin updater ni accesos directos)$(NC)"
+	@cp target/$(WIN_TARGET)/release/$(BINARY).exe dist/tinwe-test.exe
+	@echo "$(GREEN)✓ dist/tinwe-test.exe (portable, sin updater ni accesos directos)$(NC)"
 
 # Descarga los binarios de FFmpeg para Windows y los deja en vendor/ (una vez).
 .PHONY: vendor-ffmpeg
@@ -155,7 +156,9 @@ check:
 version:
 	@echo "$(CYAN)Versión actual: v$(VERSION)$(NC)"
 
-# Uso interno: `make _release BUMP=patch|minor|major`
+# Uso interno: `make _release BUMP=current|patch|minor|major`
+# Evita que make -n ejecute toda la receta de publicación por contener $(MAKE).
+RELEASE_MAKE = $(MAKE)
 .PHONY: _release
 _release: lint
 	@if [ ! -f $(VENDOR)/ffmpeg.exe ]; then \
@@ -167,6 +170,7 @@ _release: lint
 	MINOR=$$(echo $$CURRENT | cut -d. -f2); \
 	PATCH=$$(echo $$CURRENT | cut -d. -f3); \
 	case "$(BUMP)" in \
+		current) ;; \
 		major) MAJOR=$$((MAJOR+1)); MINOR=0; PATCH=0;; \
 		minor) MINOR=$$((MINOR+1)); PATCH=0;; \
 		*)     PATCH=$$((PATCH+1));; \
@@ -178,28 +182,32 @@ _release: lint
 	sed -i "0,/^version = \".*\"/s//version = \"$$NEW\"/" Cargo.toml; \
 	echo "$(YELLOW)[1/5]$(NC) Compilando binarios + zip + instalador de Windows..."; \
 	$(CARGO) build --release; \
-	$(MAKE) dist-windows; \
-	$(MAKE) dist-installer; \
+	$(RELEASE_MAKE) dist-windows; \
+	$(RELEASE_MAKE) dist-installer; \
 	cp target/release/$(BINARY)                 dist/$(BINARY)-linux-amd64; \
 	cp target/$(WIN_TARGET)/release/$(BINARY).exe dist/$(BINARY)-windows-amd64.exe; \
 	echo "$(YELLOW)[2/5]$(NC) Generando checksums.txt..."; \
 	( cd dist && sha256sum $(BINARY)-linux-amd64 $(BINARY)-windows-amd64.exe $(BINARY)-windows-amd64.zip $(BINARY)-setup.exe > checksums.txt ); \
 	echo "$(YELLOW)[3/5]$(NC) Commit + tag $$TAG..."; \
 	git add Cargo.toml Cargo.lock; \
-	git commit -m "release: $$TAG"; \
+	if [ "$(BUMP)" != current ]; then git commit -m "release: $$TAG"; fi; \
 	git tag -a $$TAG -m "Release $$TAG"; \
 	echo "$(YELLOW)[4/5]$(NC) Push a origin/$(BRANCH)..."; \
-	git push origin $(BRANCH) --tags; \
+	git push origin $(BRANCH) "refs/tags/$$TAG"; \
 	echo "$(YELLOW)[5/5]$(NC) Publicando en GitHub Releases..."; \
-	gh release create $$TAG \
+	gh release create $$TAG --latest \
 		dist/$(BINARY)-setup.exe \
 		dist/$(BINARY)-windows-amd64.zip \
 		dist/$(BINARY)-windows-amd64.exe \
 		dist/$(BINARY)-linux-amd64 \
 		dist/checksums.txt \
-		--title "$$TAG" \
+		--title "TINWE $$TAG" \
 		--notes "Release $$TAG. Para Windows descarga el instalador ($(BINARY)-setup.exe); el .zip es la versión portable. El .exe suelto es solo para la auto-actualización."; \
 	echo "$(GREEN)✓ Release $$TAG publicado$(NC)"
+
+.PHONY: release-current
+release-current:
+	@$(MAKE) _release BUMP=current
 
 .PHONY: release
 release:

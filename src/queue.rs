@@ -250,7 +250,7 @@ fn compress_image(
     let target_bytes = target_mb as u64 * 1024 * 1024;
     let scale = scale_filter(max_height);
     let input = job.input.to_string_lossy().to_string();
-    let tmp = std::env::temp_dir().join(format!("r2d2_img_{id}.jpg"));
+    let tmp = std::env::temp_dir().join(format!("tinwe_img_{id}.jpg"));
 
     let _ = worker.tx.send(Msg::Progress {
         id,
@@ -338,7 +338,7 @@ mod tests {
             tx,
             cancel_flag: Arc::new(AtomicBool::new(canceled)),
             current_child: Arc::new(Mutex::new(None)),
-            log_path: std::env::temp_dir().join("r2d2-test.log"),
+            log_path: std::env::temp_dir().join("tinwe-test.log"),
         }
     }
 

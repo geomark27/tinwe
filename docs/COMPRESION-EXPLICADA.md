@@ -1,6 +1,6 @@
 # Cómo funciona la compresión (explicado)
 
-Documento de aprendizaje sobre **cómo R2D2 Compactor reduce el peso de videos e imágenes**, y sobre los conceptos de compresión y optimización que hay detrás. Está escrito para entender *el porqué*, no solo *el cómo*, y va conectando cada idea con el punto del código donde vive.
+Documento de aprendizaje sobre **cómo TINWE reduce el peso de videos e imágenes**, y sobre los conceptos de compresión y optimización que hay detrás. Está escrito para entender *el porqué*, no solo *el cómo*, y va conectando cada idea con el punto del código donde vive.
 
 > Requisito previo: cero. Vamos de lo intuitivo a lo técnico.
 

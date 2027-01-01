@@ -11,7 +11,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 /// Repositorio de GitHub donde se publican los releases.
-const REPO: &str = "geomark27/r2d2-compactor";
+const REPO: &str = "geomark27/tinwe";
 /// Host del API REST de GitHub (para consultar metadatos del release).
 const API_BASE: &str = "https://api.github.com";
 /// Host de descarga de assets de los releases (binarios y checksums).
@@ -37,6 +37,19 @@ pub enum UpdateStatus {
 #[derive(Deserialize)]
 struct GhRelease {
     tag_name: String,
+    assets: Vec<Asset>,
+}
+
+#[derive(Deserialize)]
+struct Asset {
+    name: String,
+}
+
+impl GhRelease {
+    fn is_update_for(&self, current: &str, asset: &str) -> bool {
+        // R2D2 comparte el historial de releases y tiene versiones 1.x.
+        self.assets.iter().any(|a| a.name == asset) && is_newer(&self.tag_name, current)
+    }
 }
 
 /// Versión compilada, leída de `Cargo.toml` (`CARGO_PKG_VERSION`), sin prefijo `v`.
@@ -47,9 +60,9 @@ pub fn current_version() -> &'static str {
 /// Nombre del asset publicado en el release, según la plataforma.
 fn asset_name() -> &'static str {
     if cfg!(windows) {
-        "r2d2-compactor-windows-amd64.exe"
+        "tinwe-windows-amd64.exe"
     } else {
-        "r2d2-compactor-linux-amd64"
+        "tinwe-linux-amd64"
     }
 }
 
@@ -58,7 +71,7 @@ fn asset_name() -> &'static str {
 pub fn check_latest() -> Result<Option<String>, String> {
     let url = format!("{API_BASE}/repos/{REPO}/releases/latest");
     let resp = ureq::get(&url)
-        .set("User-Agent", "r2d2-compactor")
+        .set("User-Agent", "tinwe")
         .set("Accept", "application/vnd.github+json")
         .timeout(Duration::from_secs(10))
         .call()
@@ -68,7 +81,7 @@ pub fn check_latest() -> Result<Option<String>, String> {
         .into_json()
         .map_err(|e| format!("respuesta inválida de GitHub: {e}"))?;
 
-    if release.tag_name.is_empty() || !is_newer(&release.tag_name, current_version()) {
+    if !release.is_update_for(current_version(), asset_name()) {
         return Ok(None);
     }
     Ok(Some(release.tag_name))
@@ -95,7 +108,7 @@ fn is_newer(candidate: &str, base: &str) -> bool {
 fn fetch_expected_hash(version: &str, asset: &str) -> Result<String, String> {
     let url = format!("{DOWNLOAD_BASE}/{REPO}/releases/download/{version}/checksums.txt");
     let body = ureq::get(&url)
-        .set("User-Agent", "r2d2-compactor")
+        .set("User-Agent", "tinwe")
         .timeout(Duration::from_secs(15))
         .call()
         .map_err(|e| format!("no se pudo descargar checksums.txt: {e}"))?
@@ -121,7 +134,7 @@ pub fn self_update(version: &str) -> Result<(), String> {
 
     let url = format!("{DOWNLOAD_BASE}/{REPO}/releases/download/{version}/{asset}");
     let resp = ureq::get(&url)
-        .set("User-Agent", "r2d2-compactor")
+        .set("User-Agent", "tinwe")
         .timeout(Duration::from_secs(120))
         .call()
         .map_err(|e| format!("error descargando el binario: {e}"))?;
@@ -140,7 +153,7 @@ pub fn self_update(version: &str) -> Result<(), String> {
 
     // Escribe el binario nuevo a un temporal y deja que `self-replace` haga el
     // intercambio atómico (maneja el caso de Windows donde el .exe está en uso).
-    let tmp = std::env::temp_dir().join("r2d2-compactor-update.bin");
+    let tmp = std::env::temp_dir().join("tinwe-update.bin");
     std::fs::write(&tmp, &data).map_err(|e| format!("no se pudo escribir el temporal: {e}"))?;
 
     #[cfg(unix)]
@@ -157,7 +170,23 @@ pub fn self_update(version: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::is_newer;
+    use super::{is_newer, Asset, GhRelease};
+
+    #[test]
+    fn tinwe_ignora_releases_de_r2d2() {
+        let asset = "tinwe-windows-amd64.exe";
+        let mut release = GhRelease {
+            tag_name: "v1.1.1".into(),
+            assets: vec![Asset {
+                name: "r2d2-compactor-windows-amd64.exe".into(),
+            }],
+        };
+        assert!(!release.is_update_for("0.1.0", asset));
+        release.tag_name = "v0.1.1".into();
+        release.assets[0].name = asset.into();
+        assert!(release.is_update_for("0.1.0", asset));
+        assert!(!release.is_update_for("0.1.1", asset));
+    }
 
     #[test]
     fn detecta_versiones_mas_nuevas() {

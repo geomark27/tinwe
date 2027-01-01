@@ -1,15 +1,17 @@
-# R2D2 — Compactor + Convert (Rust + egui)
+# TINWE — Compactor + Convert (Rust + egui)
 
 App de escritorio **nativa** con dos herramientas locales: **Compactor** reduce el peso de videos e imágenes y **Convert** cambia su formato. No usa servicios web ni sube los archivos a ningún servidor: todo se procesa en la máquina con FFmpeg.
 
 Cero JavaScript, cero webview, cero runtime que instalar. Es un binario nativo (Rust + [egui](https://github.com/emilk/egui)/eframe) que usa **FFmpeg** (incluido en la descarga) como motor de procesamiento.
 
+TINWE inicia su propia numeración en `v0.1.0`. Las versiones anteriores de R2D2 se conservan en el historial. Para pasar de R2D2 a TINWE, instala TINWE una vez en una carpeta independiente. Las siguientes actualizaciones se gestionan desde TINWE.
+
 ## Para usuarios (tus compañeros)
 
-1. Descarga el instalador **`r2d2-compactor-setup.exe`** desde la [pestaña Releases del repo](https://github.com/geomark27/r2d2-compactor/releases).
-2. Doble clic y sigue el asistente (Siguiente → Instalar → Finalizar). Trae todo incluido (FFmpeg); instala **sin permisos de administrador** (por defecto en `C:\r2d2-compactor`; valida que la carpeta elegida sea escribible), crea el acceso del menú Inicio y se desinstala desde "Agregar o quitar programas".
+1. Descarga el instalador **`tinwe-setup.exe`** desde la [pestaña Releases del repo](https://github.com/geomark27/tinwe/releases).
+2. Doble clic y sigue el asistente (Siguiente → Instalar → Finalizar). Trae todo incluido (FFmpeg); instala **sin permisos de administrador** (por defecto en `C:\tinwe`; valida que la carpeta elegida sea escribible), crea el acceso del menú Inicio y se desinstala desde "Agregar o quitar programas".
 
-Alternativa **portable**: el `r2d2-compactor-windows-amd64.zip` — descomprimir completo y abrir `r2d2-compactor.exe` (manteniendo el `.exe` y la carpeta `ffmpeg/` juntos).
+Alternativa **portable**: el `tinwe-windows-amd64.zip` — descomprimir completo y abrir `tinwe.exe` (manteniendo el `.exe` y la carpeta `ffmpeg/` juntos).
 
 📖 **Guía de usuario completa (paso a paso, con solución de problemas):** [`docs/GUIA-DE-USUARIO.md`](docs/GUIA-DE-USUARIO.md)
 
@@ -38,7 +40,7 @@ Al abrir, la app comprueba sola si hay una versión más reciente. Si la hay, mu
 - Videos: MP4, MKV, MOV, WebM y AVI.
 - Imágenes: JPG, PNG, WebP, BMP y TIFF.
 
-Las conversiones usan el sufijo `_convertido`. Si ese nombre ya existe, R2D2 añade `_2`, `_3`, etc., en vez de reemplazarlo.
+Las conversiones usan el sufijo `_convertido`. Si ese nombre ya existe, TINWE añade `_2`, `_3`, etc., en vez de reemplazarlo.
 
 ---
 
@@ -49,7 +51,7 @@ Las conversiones usan el sufijo `_convertido`. Si ese nombre ya existe, R2D2 añ
 Requiere el toolchain de Rust ([rustup.rs](https://rustup.rs)). En desarrollo la app busca FFmpeg en el `PATH` del sistema como fallback, así que basta con tener `ffmpeg`/`ffprobe` instalados para probar.
 
 ```bash
-cargo build --release      # binario en target/release/r2d2-compactor(.exe)
+cargo build --release      # binario en target/release/tinwe(.exe)
 cargo run                  # ejecutar en desarrollo
 cargo test                 # tests
 make lint                  # cargo fmt --check + clippy -D warnings
@@ -70,6 +72,7 @@ make vendor-ffmpeg          # baja FFmpeg de Windows a vendor/ (una sola vez, ~1
 Luego, con `gh` autenticado:
 
 ```bash
+make release-current  # publicar la versión de Cargo.toml sin incrementarla (primera entrega)
 make release          # bump patch + build + zip con FFmpeg + checksums + tag + GitHub Release
 make release-minor    # bump minor
 make release-major    # bump major

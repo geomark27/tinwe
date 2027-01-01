@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Qué es
 
-App de escritorio nativa (Rust + egui/eframe) llamada **R2D2**, dividida en dos módulos visibles: **Compactor** comprime videos e imágenes a un tamaño objetivo y **Convert** cambia sus formatos. No es un servicio ni tiene backend: orquesta **FFmpeg como proceso externo**. FFmpeg se distribuye **incluido** en el `.zip` de release (ver más abajo).
+App de escritorio nativa (Rust + egui/eframe) llamada **TINWE**, dividida en dos módulos visibles: **Compactor** comprime videos e imágenes a un tamaño objetivo y **Convert** cambia sus formatos. No es un servicio ni tiene backend: orquesta **FFmpeg como proceso externo**. FFmpeg se distribuye **incluido** en el `.zip` de release (ver más abajo).
 
 ## Módulos (`src/`)
 
@@ -34,7 +34,7 @@ Dependencias entre módulos (sin ciclos): `app` → {`convert`, `ffmpeg`, `queue
 ## Comandos
 
 ```bash
-cargo build --release      # binario en target/release/r2d2-compactor(.exe)
+cargo build --release      # binario en target/release/tinwe(.exe)
 cargo run                  # ejecutar en desarrollo
 cargo check                # verificación rápida sin compilar el binario
 cargo test                 # tests (versiones en update.rs, idempotencia en queue.rs)
@@ -90,14 +90,14 @@ Varias dependencias en `Cargo.toml` están fijadas con `=x.y.z` (`home`, `hashbr
 
 ## Auto-actualización y releases
 
-La app se auto-actualiza desde **GitHub Releases** (repo `geomark27/r2d2-compactor`), replicando el patrón del CLI `gtt`:
+La app se auto-actualiza desde **GitHub Releases** (repo `geomark27/tinwe`), replicando el patrón del CLI `gtt`:
 
 - **Versión**: `env!("CARGO_PKG_VERSION")` — la fuente de verdad es el campo `version` de `Cargo.toml`. Los tags de git usan prefijo `v` (`v1.0.0`); `is_newer` los normaliza quitando la `v`.
 - **Al arrancar**, `App::new()` lanza un hilo que llama `update::check_latest()` (GitHub API `/releases/latest`). El resultado se guarda en `Arc<Mutex<UpdateStatus>>` y la UI muestra un banner con botón "Actualizar ahora" si hay versión nueva. Un error al arrancar (sin internet) se degrada silenciosamente a `UpToDate` para no molestar.
 - **Al pulsar el botón**, otro hilo descarga el asset + `checksums.txt`, verifica el SHA-256 y usa el crate `self-replace` para intercambiar el binario en uso (maneja el caso Windows del `.exe` bloqueado). Requiere reiniciar la app. **El updater descarga el `.exe` suelto, no el zip** — el FFmpeg ya está instalado desde la descarga inicial y no se toca.
-- **El nombre del asset** (`asset_name()`) debe coincidir con lo que publica el `Makefile`: `r2d2-compactor-windows-amd64.exe` / `r2d2-compactor-linux-amd64`.
+- **El nombre del asset** (`asset_name()`) debe coincidir con lo que publica el `Makefile`: `tinwe-windows-amd64.exe` / `tinwe-linux-amd64`.
 
-**Distribución con FFmpeg incluido**: el asset principal es un **instalador NSIS** (`r2d2-compactor-setup.exe`, script en `installer/installer.nsi`, requiere `apt install nsis`) con `RequestExecutionLevel user` (sin admin). Por defecto instala en `C:\r2d2-compactor` (decisión del usuario del proyecto); la página de carpeta tiene una validación (`DirLeave`) que hace una prueba de escritura y rechaza con mensaje claro las rutas protegidas como Program Files — ahí, además de requerir admin, la auto-actualización (que reemplaza el `.exe` in situ) dejaría de funcionar. Crea acceso del menú Inicio, desinstalador y entrada en "Agregar o quitar programas" (HKCU). También se publica un **`.zip`** portable (`r2d2-compactor-windows-amd64.zip`) con la app + carpeta `ffmpeg/`. Los binarios de FFmpeg viven en `vendor/ffmpeg-win/` (gitignored, ~195 MB); se bajan una vez con `make vendor-ffmpeg`. `make dist-pkg` prepara `dist/pkg/` y de ahí salen `dist-windows` (zip) y `dist-installer` (setup).
+**Distribución con FFmpeg incluido**: el asset principal es un **instalador NSIS** (`tinwe-setup.exe`, script en `installer/installer.nsi`, requiere `apt install nsis`) con `RequestExecutionLevel user` (sin admin). Por defecto instala en `C:\tinwe` (decisión del usuario del proyecto); la página de carpeta tiene una validación (`DirLeave`) que hace una prueba de escritura y rechaza con mensaje claro las rutas protegidas como Program Files — ahí, además de requerir admin, la auto-actualización (que reemplaza el `.exe` in situ) dejaría de funcionar. Crea acceso del menú Inicio, desinstalador y entrada en "Agregar o quitar programas" (HKCU). También se publica un **`.zip`** portable (`tinwe-windows-amd64.zip`) con la app + carpeta `ffmpeg/`. Los binarios de FFmpeg viven en `vendor/ffmpeg-win/` (gitignored, ~195 MB); se bajan una vez con `make vendor-ffmpeg`. `make dist-pkg` prepara `dist/pkg/` y de ahí salen `dist-windows` (zip) y `dist-installer` (setup).
 
 **Publicar una versión** (necesita `gh` autenticado, toolchain de cross-compile y `make vendor-ffmpeg` hecho):
 

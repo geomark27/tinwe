@@ -281,7 +281,7 @@ mod tests {
     #[test]
     fn no_reemplaza_una_conversion_anterior() {
         let directory =
-            std::env::temp_dir().join(format!("r2d2-convert-test-{}", std::process::id()));
+            std::env::temp_dir().join(format!("tinwe-convert-test-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
         let existing = directory.join("foto_convertido.jpg");
         std::fs::File::create(&existing).unwrap();

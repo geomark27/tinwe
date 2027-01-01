@@ -5,8 +5,8 @@ Los binarios de esta carpeta son FFmpeg, un proyecto independiente de
 codificación multimedia, distribuido bajo la licencia GNU GPL versión 3
 (ver FFMPEG-LICENSE.txt en esta misma carpeta).
 
-R2D2 Compactor los invoca como programas externos; no son parte del
-código de R2D2 Compactor ni están modificados.
+TINWE los invoca como programas externos; no son parte del
+código de TINWE ni están modificados.
 
 Código fuente
 -------------

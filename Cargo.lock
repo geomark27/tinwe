@@ -1622,29 +1622,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "69cdb34c158ceb288df11e18b4bd39de994f6657d83847bdffdbd7f346754b0f"
 
 [[package]]
-name = "r2d2-compactor"
-version = "1.1.1"
-dependencies = [
- "ahash",
- "eframe",
- "egui",
- "hashbrown",
- "hex",
- "home",
- "ico",
- "image 0.25.10",
- "indexmap",
- "rfd",
- "self-replace",
- "serde",
- "sha2",
- "ureq",
- "url",
- "winapi",
- "winresource",
-]
-
-[[package]]
 name = "raw-window-handle"
 version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2041,6 +2018,29 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.118",
+]
+
+[[package]]
+name = "tinwe"
+version = "0.1.0"
+dependencies = [
+ "ahash",
+ "eframe",
+ "egui",
+ "hashbrown",
+ "hex",
+ "home",
+ "ico",
+ "image 0.25.10",
+ "indexmap",
+ "rfd",
+ "self-replace",
+ "serde",
+ "sha2",
+ "ureq",
+ "url",
+ "winapi",
+ "winresource",
 ]
 
 [[package]]

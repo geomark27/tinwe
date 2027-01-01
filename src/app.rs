@@ -102,9 +102,9 @@ impl App {
             update_status,
             logo: None,
             log_path: std::env::temp_dir().join(if cfg!(feature = "test-build") {
-                "r2d2-test.log"
+                "tinwe-test.log"
             } else {
-                "r2d2-compactor.log"
+                "tinwe.log"
             }),
             convert_video_format: VideoFormat::Mp4,
             convert_image_format: ImageFormat::Jpeg,
@@ -796,7 +796,7 @@ fn output_dir_control(ui: &mut egui::Ui, out_dir: &mut Option<PathBuf>, width: f
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // R2D2 usa una identidad visual oscura consistente. Forzarla aquí evita
+        // TINWE usa una identidad visual oscura consistente. Forzarla aquí evita
         // mezclar paneles claros del tema de Windows con tarjetas oscuras fijas.
         ctx.set_visuals(egui::Visuals::dark());
         self.poll();
@@ -831,7 +831,7 @@ impl eframe::App for App {
                     )));
                     ui.add_space(4.0);
                 }
-                ui.heading("R2D2");
+                ui.heading("TINWE");
                 if cfg!(feature = "test-build") {
                     ui.colored_label(egui::Color32::from_rgb(251, 191, 36), "MODO PRUEBA");
                 }
