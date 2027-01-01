@@ -1,154 +1,261 @@
-# Plan de entrega de TINWE v0.1.0
+# Plan de entrega de TINWE v0.1.0 y v0.2.0
 
-**Meta.** Publicar la primera versión de TINWE desde el repositorio histórico de R2D2. El usuario podrá comprimir y convertir un lote sin perder archivos previos, saber si alcanzó el límite solicitado y cancelar el trabajo sin dejar procesos activos.
+**Meta.** Publicar TINWE como herramienta abierta al público, con marca propia y sin relación con R2D2 ni con ninguna empresa. Debe reducir videos e imágenes sin perder archivos previos y decir de antemano cuánto se puede comprimir sin dañar la calidad.
 
-**Punto de partida.** El remoto ya apunta a `geomark27/tinwe`. El último commit local es `dd75c32` de R2D2 v1.1.1. El cambio de nombre, la versión 0.1.0, los ajustes al instalador y el filtro del actualizador están en el árbol de trabajo. Falta integrarlos en el historial. El tag local `v0.1.0` aún no existe.
+**Punto de partida (31/12/2026).** El cambio de nombre, la versión 0.1.0, el instalador y el filtro del actualizador están en `develop` (`a3f7088`), ya subido. `main` sigue en R2D2 v1.1.1 (`dd75c32`). El tag `v0.1.0` está libre. Con Rust 1.101.0 pasan `fmt`, las 12 pruebas, `clippy` y el `check` para Windows.
 
-Este plan organiza la [propuesta técnica](PROPUESTA-DE-MEJORA.md) en cinco fases. La primera fase incorpora la protección de archivos antes de mover código. Las fases son hitos internos de una sola versión. Cada casilla se marca al completar la tarea y comprobar el resultado.
+Este plan parte de la [propuesta técnica](PROPUESTA-DE-MEJORA.md). Si se contradicen, vale este documento. Las fases van una detrás de otra, sin fechas: al cerrar una empieza la siguiente. Cada casilla se marca al completar la tarea y comprobar el resultado.
 
-| Fase | Puede comenzar cuando | Resultado para avanzar |
+## Decisiones tomadas
+
+| Tema | Decisión |
+|---|---|
+| Prioridad | Proteger los archivos del usuario antes que cualquier otra cosa |
+| Entregas | 0.1.0: archivos seguros, compresión inteligente e instalador. 0.2.0: motor separado, GPUI y nuevo diseño |
+| Público | Uso general. Sin menciones a compañeros ni a empresas |
+| Compresión | La app calcula el ajuste. El usuario no tiene que escribir un peso |
+| Meta de reducción | Entre 70 % y 80 % cuando la calidad lo permita. Es una meta, no una promesa |
+| Plataformas | Windows y Linux, incluido WSL |
+| Interfaz | egui en 0.1.0. GPUI desde 0.2.0 |
+| Repositorio | El mismo de R2D2. La numeración de TINWE empieza en `v0.1.0` y los tags anteriores se conservan |
+| Firma digital | No habrá. Se documenta como limitación conocida |
+
+| Fase | Entrega | Resultado para avanzar |
 |---|---|---|
-| [1. Arquitectura](#fase-1) | Se revise la migración local | Dos paquetes y escritura segura en ambas herramientas |
-| [2. Funciones](#fase-2) | El motor tenga pruebas independientes | Límites verificables, análisis en segundo plano y cancelación |
-| [3. Identidad](#fase-3) | El diseño puede arrancar desde el inicio | Icono, interfaz y guía coherentes con los estados de la fase 2 |
-| [4. Distribución](#fase-4) | Se integren las fases 1 a 3 | Una compilación candidata verificada en Windows y Linux |
-| [5. Publicación](#fase-5) | La candidata supere la matriz de pruebas | Tag, descarga y actualización comprobados |
+| [1. Archivos](#fase-1) | 0.1.0 | Ninguna operación pisa ni borra un archivo ajeno |
+| [2. Compresión inteligente](#fase-2) | 0.1.0 | La app estima la reducción y la calidad antes de comprimir |
+| [3. Publicar 0.1.0](#fase-3) | 0.1.0 | Descarga, instalación y actualización comprobadas |
+| [4. Validar GPUI](#fase-4) | 0.2.0 | Una ventana real funciona en Windows, Linux y WSL |
+| [5. Separar el motor](#fase-5) | 0.2.0 | `tinwe-media` se prueba sin interfaz |
+| [6. Interfaz e identidad](#fase-6) | 0.2.0 | Todo lo que hacía egui funciona en GPUI |
+| [7. Publicar 0.2.0](#fase-7) | 0.2.0 | Una instalación de 0.1.0 se actualiza sola |
 
-**Alcance propuesto.** Mantener Compactor y Convert, un ejecutable de escritorio y FFmpeg externo. Dejar GPU, perfiles, CLI, recorte y extracción de audio para versiones posteriores. La migración desde R2D2 será mediante una instalación independiente de TINWE. El actualizador antiguo considera 0.1.0 inferior a 1.1.1.
+**Fuera de alcance.** GPU para codificar, H.265 y AV1, perfiles, CLI, recorte, extracción de audio y macOS.
+
+# Entrega 0.1.0
 
 <a id="fase-1"></a>
-## Fase 1 · Arquitectura y protección de archivos
+## Fase 1 · Protección de archivos
 
-**Objetivo.** Separar la ventana del procesamiento sin perder el comportamiento de las dos colas. Hacer cada bloque en un cambio revisable por separado.
+**Problema.** Compactor escribe siempre en `{nombre}_comp.mp4` con `-y`. Pisa resultados anteriores y, si falla la segunda pasada, borra esa ruta. Convert busca un nombre libre, pero otra instancia puede ocuparlo antes de escribir.
 
-### 1.1 Establecer la referencia de partida
+- [x] Instalar FFmpeg y FFprobe en WSL. Quedaron en `~/.local/bin`, para las pruebas de integración.
+- [x] Preparar muestras sintéticas pequeñas: video con audio, video sin audio, JPEG y PNG. La muestra con transparencia se añade en la fase 2.
+- [x] Crear `src/output.rs`, sin dependencias de la interfaz, para Compactor y Convert.
+- [x] Codificar en un temporal exclusivo por trabajo, en la carpeta de destino y con la extensión correcta. Limitar `-y` a esos temporales. Usar también rutas únicas para los ensayos JPEG y los registros de dos pasadas.
+- [x] Publicar sin sobrescribir: reservar el nombre final con `create_new` y renombrar el temporal encima. Si el nombre existe, probar `_2`, `_3`. No usar `rename` sin reserva, porque reemplaza el destino, ni enlaces duros, porque fallan en exFAT.
+- [x] Distinguir nombre ocupado, falta de permisos y falta de espacio, con un mensaje para cada caso.
+- [x] Comprobar que FFmpeg terminó bien y que el archivo tiene contenido antes de publicarlo. Enviar `Done` con la ruta definitiva.
+- [x] Al fallar o cancelar, borrar solo el temporal y la reserva propios. Al cerrar la app, esperar a que el hilo termine esa limpieza.
+- [x] Emitir una sola cancelación por trabajo. Antes la enviaban `run_pass` y la cola.
+- [x] Usar `-pass:v` en las dos pasadas. Sin `:v`, las versiones de desarrollo recientes de FFmpeg fallan con videos que tienen audio.
 
-- [ ] Revisar los cambios locales de nombre, versión, documentación, rutas y claves de Windows. Conservar las referencias históricas a R2D2 y registrar la migración en un commit propio.
-- [ ] Ejecutar las 12 pruebas existentes. Registrar sus resultados y el entorno. Añadir casos para doble clic, cola vacía, cancelación y desconexión según la [nota sobre la condición de carrera](NOTA-carrera-running.md).
-- [ ] Preparar muestras sintéticas pequeñas de video con audio, video sin audio e imagen. Registrar formato, resolución y legibilidad de los resultados. Repetir las mismas operaciones después de la extracción.
-
-### 1.2 Proteger las salidas antes de mover el motor
-
-- [ ] Crear un módulo compartido de salida. Usar un temporal exclusivo por trabajo en el directorio de destino, con extensión válida para FFmpeg. Aislar también los ensayos JPEG y los registros de las dos pasadas.
-- [ ] Comprobar el final correcto del proceso y que el archivo tenga contenido. Publicarlo sin sobrescribir. Ante colisión, conservar el temporal y probar con un sufijo numérico. Distinguir una colisión de un error de permisos.
-- [ ] Enviar la ruta definitiva a la ventana solo después de publicar. Al fallar o cancelar, limpiar únicamente los temporales propios y conservar el archivo original.
-- [ ] Probar con dos procesos que compiten por el mismo nombre. Simular también una segunda pasada fallida y una carpeta sin permiso de escritura.
-
-### 1.3 Extraer la biblioteca y dividir la ventana
-
-- [ ] Mantener `tinwe` en la raíz para conservar `build.rs`, el icono, `test-build` y las rutas del instalador. Añadir `crates/tinwe-media` al workspace y compartir `Cargo.lock`.
-- [ ] Mover las funciones según esta tabla. Primero trasladar el código existente y después cambiar las interfaces. Actualizar las rutas en las guías de desarrollo.
-
-| Origen | Destino propuesto | Responsabilidad |
-|---|---|---|
-| `src/model.rs` | `tinwe-media/src/model.rs` y `src/app/jobs.rs` | Separar solicitudes y eventos de los textos visibles |
-| `src/queue.rs` | `tinwe-media/src/queue.rs` y `compress.rs` | Coordinar lotes y comprimir |
-| `src/convert.rs` y el módulo de salida | `tinwe-media/src/convert.rs` y `output.rs` | Elegir formatos y publicar resultados |
-| `src/ffmpeg.rs` y el análisis de progreso | `tinwe-media/src/ffmpeg.rs` | Ejecutar y detener FFmpeg y FFprobe |
-| `src/app.rs` | `src/app.rs` y `src/app/{compactor,convert,jobs,updates}.rs` | Coordinar estado, mostrar ajustes, lista y avisos |
-| `src/install.rs` y `src/update.rs` | Paquete raíz | Mantener la integración con el sistema fuera del motor |
-
-- [ ] Exponer solicitudes, eventos, errores y cancelación desde `lib.rs`. Mantener procesos y bloqueos privados. Sustituir `__canceled__` por un error tipado. Emitir un único resultado terminal por trabajo iniciado y un único `Finished` al terminar normalmente el lote, incluso al cancelar.
-- [ ] Adaptar el Makefile para verificar todo el workspace. Ejecutar los controles comunes al final del documento y revisar `cargo tree -p tinwe-media` para descartar dependencias gráficas.
-
-**Cierre.** El motor pasa sus pruebas por separado. Dos entradas llamadas `viaje.mov` y `viaje.mp4` producen resultados distintos junto a un `viaje_comp.mp4` preexistente. Comparar sus bytes antes y después. Repetir en Convert y con imágenes. Dos clics rápidos inician un solo lote.
+**Cierre.** `viaje.mov` y `viaje.mp4`, junto a un `viaje_comp.mp4` previo, producen dos archivos nuevos y el previo conserva sus bytes. Repetir en Convert, con imágenes, con dos instancias a la vez, con una segunda pasada fallida y en una carpeta sin permiso de escritura. Comprobado con pruebas automáticas en Linux y Windows. El detalle está en la [bitácora](bitacora/entries/2026-12-31-feature-proteccion-archivos.md).
 
 <a id="fase-2"></a>
-## Fase 2 · Tamaño objetivo, análisis y cancelación
+## Fase 2 · Compresión inteligente
 
-**Objetivo.** Que el valor mostrado coincida con el utilizado y que la ventana responda durante todo el proceso.
+**Objetivo.** Al añadir un archivo, mostrar algo como «Se puede reducir cerca de un 74 % sin pérdida visible» y comprimir con ese ajuste.
 
-### 2.1 Validar y medir el tamaño
+### Cómo se calcula
 
-- [ ] Centralizar la entrada en el motor y mostrar su validación en Compactor. Proponer 90 MB iniciales, mínimo de 5 MB y solo enteros positivos dentro del rango admitido. Bloquear el inicio con un mensaje si el campo está vacío, contiene letras o excede el rango.
-- [ ] Adoptar MB decimales para límites de subida. Convertir una sola vez a bytes, comparar sin redondear y actualizar el formato de tamaños y la guía. Si dos valores parecen iguales al redondear, mostrar los bytes de exceso.
-- [ ] Calcular el presupuesto de video según duración y presencia de audio. Ensayar un margen inicial del 3 %. Comparar los resultados con y sin margen usando las mismas muestras y registrar peso, tiempo y número de reintentos.
-- [ ] Medir cada salida válida. Si el video excede el límite y puede reducirse el bitrate, repetir como máximo una vez las dos pasadas. Conservar el primer resultado temporal hasta validar el segundo. Si el usuario cancela, descartar ambos.
-- [ ] Si ninguno cumple, entregar el resultado válido de menor tamaño con un aviso que incluya peso, objetivo y sugerencia de resolución. Para JPEG, conservar la mejor calidad que cumpla y advertir si resulta imposible.
+El bitrate indica cuánto pesa un video, pero no cuánto se puede quitar: depende de la imagen. Por eso se combinan un cálculo rápido y una medición con muestras, el mismo enfoque que usa `ab-av1`.
 
-### 2.2 Sacar FFprobe del hilo gráfico
+1. **Lectura rápida.** FFprobe obtiene duración, resolución, fps, códec, audio y bitrate. Los bits por píxel, `bitrate / (ancho × alto × fps)`, dan una primera pista de si el archivo tiene margen.
+2. **Muestras.** Se codifican fragmentos cortos repartidos por el video con un valor de CRF, el ajuste de calidad constante de x264.
+3. **Calidad.** Cada muestra se compara con el original mediante VMAF, una nota de 0 a 100 que aproxima la percepción humana.
+4. **Búsqueda.** Se ajusta el CRF, con pocos intentos, hasta hallar la mayor reducción que respete la calidad mínima.
+5. **Predicción.** El peso de las muestras se proyecta a la duración completa y se suma el audio.
 
-- [ ] Insertar cada fila como «Analizando» y consultar metadatos en segundo plano con una cola secuencial. Identificar respuestas por pestaña y trabajo. Ignorar respuestas de filas retiradas.
-- [ ] Tratar archivos dañados o de duración inválida como errores individuales. Permitir iniciar los demás al concluir el análisis del lote.
-- [ ] Permitir cancelar análisis, primera pasada, segunda pasada y reintento. Al cerrar, detener y esperar los procesos activos. Mantener el bloqueo de inicio hasta recibir `Finished` o detectar desconexión.
+**Regla de decisión.** La calidad manda. Si se llega al 80 % con calidad de sobra, se deja de reducir y se conserva más calidad. Si no se llega al 70 %, se ofrece lo que sí es posible.
 
-**Pruebas de cierre**
+| Resultado | VMAF inicial, por calibrar | Mensaje |
+|---|---|---|
+| Recomendado | 95 o más | «Sin pérdida visible» |
+| Aceptable | 90 a 95 | «Pérdida leve» |
+| Desaconsejado | Menos de 90 | «Se notará la pérdida», y pide confirmación |
+| Sin margen | La salida no pesa menos | «Este archivo ya está optimizado», y no se genera copia |
+
+### Motor de estimación
+
+- [ ] Ampliar FFprobe para leer los datos del paso 1. Hoy solo lee la duración.
+- [ ] Crear `src/estimate.rs`, sin dependencias de la interfaz, con la búsqueda y la predicción. Guardar el resultado por archivo para no repetirla.
+- [ ] Medir VMAF a la resolución original, también cuando se reduzca a 1080p o 720p.
+- [ ] Usar `libvmaf`, presente en el FFmpeg de Windows incluido (9.0 essentials). Si el FFmpeg de Linux no lo trae, usar `ssim` con sus propios umbrales.
+- [ ] Limitar las muestras y los intentos. En videos muy cortos, analizar el archivo entero.
+- [ ] Comprimir en modo inteligente con el CRF elegido y una sola pasada. Medir el peso real y mostrarlo junto al previsto.
+
+### Imágenes
+
+- [ ] Sustituir el objetivo en MB por la búsqueda de la menor calidad JPEG que respete un SSIM mínimo. Con los 90 MB actuales, casi cualquier foto cabe a la primera y apenas se comprime.
+- [ ] Detectar transparencia y conservarla con WebP. Hoy un PNG transparente se convierte en JPEG y la pierde.
+
+### Análisis en segundo plano
+
+- [ ] Mostrar cada fila al instante como «Analizando» y trabajar en una cola secuencial fuera de la ventana. Hoy FFprobe la bloquea al añadir archivos.
+- [ ] Ignorar respuestas de filas retiradas. Tratar un archivo dañado como error individual, sin detener a los demás.
+- [ ] Permitir cancelar y cerrar durante el análisis, sin dejar procesos ni muestras temporales.
+- [ ] Mantener la regla de la [nota sobre la condición de carrera](NOTA-carrera-running.md): solo `Finished` o la desconexión liberan la interfaz.
+
+### Límite exacto, como opción avanzada
+
+Queda plegado y desactivado de inicio, para quien deba cumplir un máximo de subida.
+
+- [ ] Aceptar solo enteros desde 5 MB. Bloquear el inicio y explicar el error si el valor no es válido. Hoy se reemplaza por 90 sin avisar.
+- [ ] Usar MB decimales: 1 MB son 1 000 000 bytes. Cambiar el factor 8192 por 8000 en el bitrate y ajustar a la vez etiquetas, `fmt_size` y guía.
+- [ ] Reservar audio solo si existe y empezar con un margen del 3 %. Medir el resultado y reintentar como máximo una vez si se excede.
+- [ ] Avisar antes de comprimir si ese límite causará una pérdida notable. Si no se puede cumplir, entregar el menor resultado válido con una advertencia.
+
+### Calibración y cierre
+
+- [ ] Calibrar con videos reales y variados: celular, captura de pantalla, mucho movimiento, poca luz y un video ya comprimido. Registrar peso previsto y real, VMAF y tiempo de análisis. La precisión aún no está medida.
 
 | Caso | Resultado esperado |
 |---|---|
-| Campo vacío, texto, 4 y 5 MB | Solo 5 permite iniciar entre esos cuatro casos |
-| Objetivo de 5 MB | 5 000 000 bytes cumplen. Un byte adicional activa el flujo de exceso |
-| Video largo, video sin audio y JPEG difícil de reducir | Se verifica el peso real y se informa cualquier exceso |
-| 100 videos, uno dañado y varias filas retiradas | La lista responde, el error queda aislado y las filas retiradas no reaparecen |
-| Cancelar o cerrar en cada etapa | Sin procesos activos, resultados parciales visibles ni pérdida de archivos previos |
+| Video de celular con bitrate alto | Propone una reducción y el peso real se desvía como máximo un 10 % |
+| Video ya comprimido | Avisa que hay poco o ningún margen |
+| Predicción poco estable entre muestras | Muestra un rango, no un número exacto |
+| PNG transparente | Conserva la transparencia |
+| Límite exacto de 5 MB | 5 000 000 bytes cumplen. Un byte más activa el reintento o el aviso |
+| 100 videos, uno dañado | La ventana responde y el error queda en su fila |
+| Cancelar o cerrar en cada etapa | Sin procesos activos ni archivos parciales |
 
 <a id="fase-3"></a>
-## Fase 3 · Identidad visual y experiencia de uso
+## Fase 3 · Publicar TINWE 0.1.0
 
-**Objetivo.** Reconocer TINWE en el escritorio y entender el estado de cada archivo sin abrir el registro técnico.
+### Presentación pública
 
-- [ ] Preparar dos propuestas de icono. Explorar una estrella o chispa y una forma asociada a la transformación multimedia. Compararlas a 16, 32 y 256 px en fondos claros y oscuros. Elegir una antes de producir los recursos finales.
-- [ ] Guardar el original editable y exportar `assets/icon.png` cuadrado con transparencia. Verificar el ICO generado por `build.rs`, el encabezado, la barra de tareas, el Explorador y el instalador.
-- [ ] Definir tipografía, espaciado y colores de las dos pestañas. Acompañar el color con texto para análisis, espera, procesamiento, reintento, cancelación, exceso y error.
-- [ ] Mostrar nombre, tamaño inicial, objetivo o formato, progreso y resultado. Mantener accesibles «Cancelar» y «Ver archivo» con nombres largos. Comprobar navegación por teclado y mensajes de error legibles.
-- [ ] Revisar la ventana mínima de 740 × 600 puntos y la inicial de 900 × 720, con escalado de Windows al 100 %, 125 % y 150 %. Registrar capturas con ambas pestañas, lote vacío, lote activo y advertencia de exceso.
-- [ ] Actualizar el README, la guía de usuario, la explicación de compresión y las instrucciones de instalación con las pantallas y nombres definitivos.
+- [ ] Retirar las referencias internas, como «tus compañeros» en `README.md` y «los compañeros» en `CLAUDE.md`. Revisar también guías, instalador y notas.
+- [ ] Marcar como históricos los releases de R2D2, que siguen visibles en el mismo repositorio.
+- [ ] Confirmar que se tienen los derechos para publicar el código con licencia GPL-3.0.
+- [ ] Actualizar README, guía de usuario y explicación de la compresión con el modo inteligente.
 
-**Cierre.** Las capturas permiten identificar la operación, el archivo y el siguiente paso. El icono sigue siendo reconocible a 16 px. Ningún control esencial queda oculto y la versión visible coincide con Cargo.
+### Preparar la candidata
 
-<a id="fase-4"></a>
-## Fase 4 · Compilación, instalador y pruebas de distribución
-
-**Objetivo.** Preparar una candidata local y conservar exactamente los archivos probados para publicarlos.
-
-- [ ] Separar en el Makefile la preparación de archivos de la creación del tag y la publicación. Hoy `make release-current` vuelve a compilar. Preparar una carpeta limpia por candidata para evitar incluir archivos viejos en el ZIP.
-- [ ] Registrar commit, versión, herramientas, versión de FFmpeg y licencia incluida. Compilar con el bloqueo de dependencias y sin `test-build`. Comprobar que la versión de prueba conserva su aislamiento en una compilación aparte.
-- [ ] Generar los cuatro binarios o paquetes de la tabla y `checksums.txt`. Verificar las sumas antes y después de las pruebas. Guardar los resultados junto al identificador del commit.
+- [ ] Separar en el Makefile la preparación, el tag y la publicación. Hoy `make release-current` vuelve a compilar, así que no publica lo probado.
+- [ ] Usar una carpeta limpia por candidata para no mezclar archivos viejos en el ZIP.
+- [ ] Compilar con `--locked`. Al subir de versión hay que actualizar antes `Cargo.lock`, porque `_release` solo cambia `Cargo.toml`.
+- [ ] Fijar la versión y la suma SHA-256 de FFmpeg. Hoy `vendor-ffmpeg` baja la última sin verificarla. Fallar si falta su licencia.
+- [ ] Generar los cuatro archivos y `checksums.txt`. Registrar commit, herramientas y versión de FFmpeg.
 
 | Archivo | Prueba mínima |
 |---|---|
-| `tinwe-setup.exe` | Instalar sin administrador, iniciar, reinstalar y desinstalar en Windows |
-| `tinwe-windows-amd64.zip` | Extraer en una ruta con espacios y tildes y usar FFmpeg incluido sin depender del PATH |
-| `tinwe-windows-amd64.exe` | Verificar que coincide con el ejecutable portable y con el nombre que busca el actualizador |
-| `tinwe-linux-amd64` | Abrir en Linux con FFmpeg y FFprobe disponibles y procesar un lote mixto |
+| `tinwe-setup.exe` | Instalar sin administrador, abrir, reinstalar y desinstalar |
+| `tinwe-windows-amd64.zip` | Usar desde una ruta con espacios y tildes, con el FFmpeg incluido |
+| `tinwe-windows-amd64.exe` | Coincide con el ejecutable del ZIP y con el nombre que busca el actualizador |
+| `tinwe-linux-amd64` | Procesar un lote mixto en Linux y en WSL |
 
-- [ ] Probar Windows limpio y Windows con R2D2 1.1.1 instalado. Verificar que TINWE usa su propia carpeta, accesos y claves. Comprobar que la instalación sobre una carpeta de R2D2 se impide o se redirige antes de escribir archivos compartidos. Desinstalar TINWE y volver a abrir R2D2.
-- [ ] Simular en pruebas el release histórico, la versión actual, una versión futura de TINWE, un archivo ausente y una suma incorrecta. Solo una versión futura compatible y verificada puede reemplazar el ejecutable.
-- [ ] Ejecutar compresión, conversión y cancelación reales en Windows. Registrar sistema, muestra, objetivo, bytes obtenidos y resultado. Si falta un entorno, marcar la prueba pendiente.
+- [ ] Probar en un Windows limpio y en otro con R2D2 1.1.1. Impedir la instalación sobre la carpeta de R2D2. Desinstalar TINWE y comprobar que R2D2 sigue abriendo.
+- [ ] Probar el actualizador con un release de R2D2, la versión actual, una futura, un archivo ausente y una suma incorrecta.
+- [ ] Registrar qué muestran SmartScreen y Smart App Control. Sin firma pueden advertir o bloquear la app. Explicarlo en las notas y enlazar la [guía de seguridad](WINDOWS-SEGURIDAD.md).
 
-**Cierre.** Adjuntar el informe de pruebas, el commit y las cuatro sumas verificadas. Si cambia el código o cualquier archivo distribuido, generar otra candidata y repetir las verificaciones afectadas.
+### Publicar
+
+- [ ] Integrar `develop` en `main`, con el árbol limpio y el mismo commit de la candidata.
+- [ ] Redactar las notas: descarga recomendada, portable, limitaciones e instalación independiente para quien use R2D2, que no recibirá aviso de TINWE.
+- [ ] Crear el tag `v0.1.0`, subir un borrador con los cinco archivos ya probados y publicarlo como más reciente.
+- [ ] Descargar desde GitHub, comparar las sumas, instalar en limpio y confirmar que no se ofrece instalar R2D2.
+
+**Tags ocupados.** R2D2 ya usó de `v1.0.1` a `v1.1.1`. TINWE seguirá en 0.x y su primera versión estable será 1.2.0 o 2.0.0.
+
+# Entrega 0.2.0
+
+<a id="fase-4"></a>
+## Fase 4 · Validar GPUI antes de migrar
+
+**Objetivo.** Resolver lo que podría frenar el cambio antes de reescribir la interfaz.
+
+**Lo comprobado el 31/12/2026**
+
+- `gpui` 0.3.0, `gpui_platform` 0.3.0 y `gpui-component` 1.2.0 son compatibles entre sí. Un ejemplo mínimo pasa `cargo check` en Linux. Sin `gpui-component`, también pasa para `x86_64-pc-windows-gnu`.
+- GPUI 0.3.0 no compila con Rust 1.97.1. Con 1.101.0 sí.
+- La versión final para Windows no se puede compilar solo desde WSL: los shaders requieren `fxc.exe`. El equipo ya tiene Visual Studio y el SDK de Windows con esa herramienta, pero no se encontró Rust instalado en Windows.
+- La licencia Apache-2.0 de GPUI es compatible con GPL-3.0.
+- Todavía no se ha abierto ninguna ventana.
+
+**Tareas**
+
+- [ ] Abrir una ventana de prueba en Windows, Linux y WSL. Comprobar tildes, escalado al 100 %, 125 % y 150 %, arrastrar archivos y el selector de archivos propio de GPUI.
+- [ ] Elegir cómo compilar para Windows. Opción recomendada: compilar en Windows con MSVC. Alternativa: generar allí los shaders y seguir desde WSL con `GPUI_SHADERS_DIR`.
+- [ ] Probar en un equipo con gráficos modestos y en WSL sin aceleración. Anotar los requisitos mínimos.
+- [ ] Comparar con egui el tamaño del ejecutable, la memoria y el arranque.
+- [ ] Fijar versiones exactas de GPUI y declarar `rust-version`. Revisar los pines de `home`, `hashbrown`, `indexmap`, `ahash` y `url`, que existían por un Cargo antiguo.
+
+**Cierre.** Si la ventana funciona en los tres entornos y la compilación final para Windows es repetible, se continúa. Si no, se conserva egui, se sigue con la fase 5 y se vuelve a evaluar GPUI.
 
 <a id="fase-5"></a>
-## Fase 5 · Publicación y seguimiento
+## Fase 5 · Separar el motor
 
-**Objetivo.** Publicar `v0.1.0` sin modificar el historial de R2D2 ni incrementar accidentalmente a `v0.1.1`.
+- [ ] Crear `crates/tinwe-media` en un workspace. Mantener `tinwe` en la raíz para conservar `build.rs`, icono, `test-build` e instalador.
+- [ ] Mover primero el código sin cambiar su comportamiento y después ajustar las interfaces.
 
-### Antes de publicar
+| Origen | Destino en `tinwe-media/src/` | Responsabilidad |
+|---|---|---|
+| `src/model.rs` | `model.rs` | Solicitudes, eventos y errores, sin textos visibles |
+| `src/queue.rs` | `queue.rs` y `compress.rs` | Lotes y compresión |
+| `src/estimate.rs` | `estimate.rs` | Muestras, calidad y predicción |
+| `src/convert.rs` | `convert.rs` | Formatos y conversión |
+| `src/output.rs` | `output.rs` | Temporales y publicación |
+| `src/ffmpeg.rs` | `ffmpeg.rs` | Procesos, FFprobe y progreso |
 
-- [ ] Revisar el diff final, confirmar la rama de publicación y comprobar que el árbol esté limpio. Verificar que el commit aprobado coincide con el de la candidata y que el tag está libre tanto localmente como en GitHub.
-- [ ] Revisar los nombres de los cuatro archivos y comprobar `sha256sum -c checksums.txt` desde su carpeta. Confirmar que el procedimiento de publicación consume esos mismos archivos sin recompilar.
-- [ ] Redactar las notas en español con la descarga recomendada, la alternativa portable, el cambio de MB, las limitaciones conocidas y la instalación independiente para usuarios de R2D2.
+- [ ] Dejar `install.rs` y `update.rs` en el paquete raíz.
+- [ ] Sustituir `__canceled__` por un error tipado. Emitir un resultado por trabajo y un `Finished` por lote.
+- [ ] Adaptar el Makefile y las guías al workspace.
 
-### Publicar y comprobar
+**Cierre.** `cargo test -p tinwe-media` pasa y `cargo tree -p tinwe-media` no muestra egui ni GPUI. Los resultados son equivalentes a los de la 0.1.0.
 
-- [ ] Crear el tag anotado `v0.1.0` sobre el commit verificado y subir únicamente la rama acordada y ese tag. Preparar el release como borrador con los cinco archivos. Revisar el borrador y publicarlo como versión más reciente.
-- [ ] Consultar el mismo endpoint `releases/latest` que usa la aplicación. Confirmar el tag y los nombres de los archivos. Descargar desde GitHub, contrastar las sumas con las de la fase 4 y abrir una instalación limpia.
-- [ ] Comprobar que TINWE 0.1.0 no ofrece instalar R2D2 y que las descargas históricas siguen disponibles. Registrar el enlace al release, commit y pruebas finales.
-- [ ] Durante las primeras 48 horas, revisar informes de instalación, colisiones, tamaños y actualización. Clasificar incidencias por impacto y documentar las que requieran una corrección.
+<a id="fase-6"></a>
+## Fase 6 · Interfaz GPUI e identidad
 
-**Si algo falla.** Si falta un archivo en el borrador, completar la carga desde la candidata validada. Si una descarga pública presenta corrupción o pérdida de datos, detener su distribución y avisar en el repositorio. Conservar el tag histórico y preparar una corrección como `v0.1.1` tras repetir las pruebas afectadas.
+- [ ] Definir antes de programar los colores, la tipografía, el espaciado y los estados. Hacer bocetos de Compactor y Convert.
+- [ ] Diseñar la tarjeta de cada archivo alrededor de la estimación: peso actual, peso previsto, calidad esperada y acción recomendada.
+- [ ] Preparar dos propuestas de icono. Compararlas a 16, 32 y 256 px sobre fondo claro y oscuro. Exportar la elegida a `assets/icon.png`.
+- [ ] Construir la interfaz en `src/app/{compactor,convert,jobs,updates}.rs` sobre `tinwe-media`.
+- [ ] Trasladar todo lo que hoy hace egui: ambas pestañas, arrastrar y soltar, carpeta de destino, progreso, cancelar, abrir resultado, registro, aviso de FFmpeg ausente y actualizaciones.
+- [ ] Retirar `eframe`, `egui` y, si ya no se usa, `rfd`. Comprobar que el manifiesto de Windows de GPUI no choca con el icono de `build.rs`.
+- [ ] Acompañar cada color de estado con texto. Comprobar teclado, nombres largos y ventana mínima.
+- [ ] Actualizar capturas y guías.
 
-## Controles comunes desde la extracción del motor
+**Cierre.** Cada función de la 0.1.0 está comprobada en GPUI. El icono se reconoce a 16 px, ningún control esencial queda oculto y dos clics rápidos inician un solo lote.
 
-Ejecutar en la raíz después de cada cambio de código. Las pruebas de integración con FFmpeg real y las comprobaciones visuales se registran por separado.
+<a id="fase-7"></a>
+## Fase 7 · Publicar TINWE 0.2.0
+
+- [ ] Repetir la matriz de pruebas de la fase 3 con la compilación de GPUI.
+- [ ] Actualizar una instalación real de 0.1.0 a 0.2.0 desde la propia app. Comprobar que no necesita archivos nuevos junto al `.exe`, porque el actualizador solo reemplaza el ejecutable.
+- [ ] Publicar `v0.2.0` con el mismo procedimiento y documentar los requisitos gráficos.
+
+# Forma de trabajo
+
+**Agentes.** Las tareas delegadas se ejecutan en subsesiones visibles de MENEL, no en subagentes ocultos. La sesión principal planifica, revisa los cambios e integra.
+
+- Una rama por fase, creada desde `develop`. Cada subsesión trabaja en su propio worktree y todo se une en esa rama.
+- Delegar solo partes independientes o tareas largas. Los cambios pequeños y los que tocan los mismos archivos los hace la sesión principal.
+- Como máximo dos subsesiones a la vez, para cuidar tokens, memoria y CPU.
+- Cada tarea indica objetivo, archivos permitidos, verificación y límites. El agente entrega un informe breve y no hace commits.
+
+| Fase | Reparto propuesto |
+|---|---|
+| 1 | Sesión principal: `output.rs` y su integración, porque todo toca los mismos archivos |
+| 2 | Primero la lectura con FFprobe. Después, una subsesión para video y otra para imágenes. La interfaz, al final |
+| 3 | Una subsesión para Makefile e instalador y otra para documentación pública |
+| 4 | Una subsesión para la prueba de GPUI |
+| 5 | Una sola subsesión, porque mueve casi todo el código |
+| 6 | Primero la base visual. Después, una subsesión para Compactor y otra para Convert |
+| 7 | Sesión principal |
+
+**Verificación de cada cambio.** Las pruebas con FFmpeg real y las visuales se registran aparte.
 
 ```sh
 cargo fmt --all --check
-cargo test -p tinwe-media --locked
 cargo test --workspace --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo check --workspace --locked --target x86_64-pc-windows-gnu
 git diff --check
 ```
 
-Para cerrar cada fase, registrar en el cambio correspondiente el commit, el entorno, las pruebas ejecutadas, los resultados y cualquier pendiente. Un fallo que permita perder archivos, confundir una versión histórica con una actualización o distribuir un binario distinto del probado bloquea la publicación.
+Si la fase 4 elige MSVC, cambiar el destino de Windows en estos controles.
+
+**Al cerrar una fase.** Registrar commit, entorno, pruebas, resultados y pendientes. Bloquea la publicación cualquier fallo que permita perder archivos, confundir un release de R2D2 con una actualización o distribuir un binario distinto del probado.
+
+**Si falla una versión publicada.** Retirar la descarga afectada, avisar en el repositorio y publicar una corrección con un número nuevo. No mover ni reutilizar tags.

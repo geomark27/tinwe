@@ -40,6 +40,10 @@ help:
 	@echo "    fmt             Formatea el código (cargo fmt)"
 	@echo "    lint            cargo fmt --check + clippy sin warnings"
 	@echo "    check           Verificación rápida (cargo check)"
+	@echo "    test            Pruebas que no necesitan FFmpeg"
+	@echo "    test-ffmpeg     Pruebas con FFmpeg real (debe estar en el PATH)"
+	@echo "    test-ffmpeg-windows  Todas las pruebas en Windows, desde WSL"
+	@echo "    devlog          Comprueba la entrada de bitácora de la rama"
 	@echo ""
 	@echo "$(YELLOW)  🚀 Release:$(NC)"
 	@echo "    version         Muestra la versión actual"
@@ -142,12 +146,38 @@ fmt:
 .PHONY: lint
 lint:
 	@$(CARGO) fmt --check
-	@$(CARGO) clippy -- -D warnings
+	@$(CARGO) clippy --all-targets -- -D warnings
 	@echo "$(GREEN)✓ Sin warnings$(NC)"
 
 .PHONY: check
 check:
 	@$(CARGO) check
+
+.PHONY: test
+test:
+	@$(CARGO) test --locked
+
+.PHONY: test-ffmpeg
+test-ffmpeg:
+	@$(CARGO) test --locked -- --ignored
+
+# Ejecuta todas las pruebas en Windows desde WSL, con el FFmpeg que se distribuye.
+# Usa %TEMP%\tinwe-pruebas, que se reutiliza: desde el disco de WSL, cada arranque
+# de ffmpeg.exe tarda unos 14 s. El .exe encuentra ffmpeg.exe por estar a su lado.
+.PHONY: test-ffmpeg-windows
+test-ffmpeg-windows:
+	@set -eu; \
+	EXE=$$($(CARGO) test --locked --no-run --target $(WIN_TARGET) --message-format=json \
+		| grep -o '"executable":"[^"]*"' | cut -d'"' -f4 | tail -1); \
+	TMP_WIN=$$(wslpath "$$(cd /mnt/c && cmd.exe /c 'echo %TEMP%' 2>/dev/null | tr -d '\r')"); \
+	DIR="$$TMP_WIN/tinwe-pruebas"; mkdir -p "$$DIR"; \
+	cp "$$EXE" "$$DIR/pruebas.exe"; cp -u $(VENDOR)/ffmpeg.exe "$$DIR/"; \
+	cd "$$DIR" && ./pruebas.exe --include-ignored
+
+# Comprueba que la rama tenga su entrada en docs/bitacora (skill devlog).
+.PHONY: devlog
+devlog:
+	@bash .claude/skills/devlog/scripts/verify.sh --base develop
 
 # ----------------------------------------------------------------
 #  Versioning & Release

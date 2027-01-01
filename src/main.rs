@@ -11,6 +11,9 @@ mod convert;
 mod ffmpeg;
 mod install;
 mod model;
+mod output;
+#[cfg(test)]
+mod pruebas_ffmpeg;
 mod queue;
 mod update;
 mod util;

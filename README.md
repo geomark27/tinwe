@@ -40,7 +40,7 @@ Al abrir, la app comprueba sola si hay una versión más reciente. Si la hay, mu
 - Videos: MP4, MKV, MOV, WebM y AVI.
 - Imágenes: JPG, PNG, WebP, BMP y TIFF.
 
-Las conversiones usan el sufijo `_convertido`. Si ese nombre ya existe, TINWE añade `_2`, `_3`, etc., en vez de reemplazarlo.
+Los comprimidos usan el sufijo `_comp` y las conversiones `_convertido`. Si ese nombre ya existe, TINWE añade `_2`, `_3`, etc., en vez de reemplazarlo.
 
 ---
 
@@ -53,7 +53,8 @@ Requiere el toolchain de Rust ([rustup.rs](https://rustup.rs)). En desarrollo la
 ```bash
 cargo build --release      # binario en target/release/tinwe(.exe)
 cargo run                  # ejecutar en desarrollo
-cargo test                 # tests
+make test                  # pruebas que no necesitan FFmpeg
+make test-ffmpeg           # pruebas con FFmpeg real (requiere ffmpeg en el PATH)
 make lint                  # cargo fmt --check + clippy -D warnings
 ```
 

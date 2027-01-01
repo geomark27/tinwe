@@ -6,7 +6,8 @@ use std::process::Child;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use crate::convert::{run_convert_queue, ImageFormat, VideoFormat};
 use crate::ffmpeg::{probe_duration, resolve_tool, which_in_path, Worker};
@@ -36,6 +37,8 @@ pub struct App {
     current_child: Arc<Mutex<Option<Child>>>,
     rx: Option<Receiver<Msg>>,
     convert_rx: Option<Receiver<Msg>>,
+    /// Hilo de trabajo en curso (solo hay uno a la vez).
+    worker_thread: Option<JoinHandle<()>>,
     ffmpeg: PathBuf,
     ffprobe: PathBuf,
     ffmpeg_missing: bool,
@@ -58,18 +61,20 @@ impl App {
 
         // Un build de prueba es portable: no modifica accesos de la instalación
         // oficial ni se registra en el menú Inicio.
-        if !cfg!(feature = "test-build") {
+        // Las pruebas tampoco tocan el sistema ni la red.
+        let isolated = cfg!(feature = "test-build") || cfg!(test);
+        if !isolated {
             std::thread::spawn(crate::install::ensure_start_menu_shortcut);
         }
 
         // Comprueba en segundo plano si hay una versión nueva, sin bloquear la UI.
         // En modo prueba se desactiva para que nunca reemplace este ejecutable.
-        let update_status = Arc::new(Mutex::new(if cfg!(feature = "test-build") {
+        let update_status = Arc::new(Mutex::new(if isolated {
             UpdateStatus::UpToDate
         } else {
             UpdateStatus::Checking
         }));
-        if !cfg!(feature = "test-build") {
+        if !isolated {
             let status = update_status.clone();
             std::thread::spawn(move || {
                 // Un error al arrancar (sin internet, límite de API) se trata como
@@ -96,6 +101,7 @@ impl App {
             current_child: Arc::new(Mutex::new(None)),
             rx: None,
             convert_rx: None,
+            worker_thread: None,
             ffmpeg,
             ffprobe,
             ffmpeg_missing: missing,
@@ -184,6 +190,24 @@ impl App {
         if let Some(mut child) = self.current_child.lock().unwrap().take() {
             let _ = child.kill();
             let _ = child.wait();
+        }
+    }
+
+    /// Cancela y espera (hasta 5 s) a que el hilo de trabajo termine, para que
+    /// alcance a borrar sus temporales antes de salir.
+    fn shutdown(&mut self) {
+        self.cancel_flag.store(true, Ordering::SeqCst);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            // Se repite por si el hilo lanzó un proceso justo al cancelar.
+            self.stop_current_child();
+            if self.worker_thread.as_ref().is_none_or(|t| t.is_finished()) {
+                if let Some(thread) = self.worker_thread.take() {
+                    let _ = thread.join();
+                }
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
         }
     }
 
@@ -301,9 +325,9 @@ impl App {
             log_path: self.log_path.clone(),
         };
 
-        std::thread::spawn(move || {
+        self.worker_thread = Some(std::thread::spawn(move || {
             run_queue(worker, pending, target_mb, max_height, out_dir);
-        });
+        }));
     }
 
     /// Lanza el módulo Convert en su propio hilo de trabajo.
@@ -337,9 +361,9 @@ impl App {
         let video_format = self.convert_video_format;
         let image_format = self.convert_image_format;
         let out_dir = self.convert_out_dir.clone();
-        std::thread::spawn(move || {
+        self.worker_thread = Some(std::thread::spawn(move || {
             run_convert_queue(worker, pending, video_format, image_format, out_dir);
-        });
+        }));
     }
 
     /// Drena los mensajes del hilo de trabajo y actualiza el estado de los jobs.
@@ -875,7 +899,92 @@ impl eframe::App for App {
     /// Se ejecuta al cerrar la ventana: detiene cualquier FFmpeg en curso para
     /// que no quede un proceso huérfano corriendo en segundo plano.
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        self.cancel_flag.store(true, Ordering::SeqCst);
-        self.stop_current_child();
+        self.shutdown();
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::App;
+    use crate::model::{Job, JobState, MediaKind};
+    use crate::output::WorkDir;
+    use crate::pruebas_ffmpeg::{falso_ffmpeg, nombres, tope};
+    use std::fs;
+    use std::path::Path;
+    use std::time::{Duration, Instant};
+
+    /// App con el FFmpeg falso, un video en cola y el log fuera de `dir`.
+    fn app(dir: &Path, logs: &WorkDir, input: &str) -> App {
+        let input = dir.join(input);
+        fs::write(&input, b"original").unwrap();
+        let mut app = App::new();
+        app.ffmpeg = falso_ffmpeg();
+        app.log_path = logs.join("tinwe.log");
+        app.jobs.push(Job {
+            id: 1,
+            name: "video".to_string(),
+            input,
+            kind: MediaKind::Video,
+            orig_bytes: Some(8),
+            duration: Some(10.0),
+            output: None,
+            state: JobState::Queued,
+            progress: 0.0,
+            status: String::new(),
+        });
+        app
+    }
+
+    #[test]
+    fn dos_inicios_seguidos_procesan_cada_trabajo_una_vez() {
+        let (work, logs) = (WorkDir::new().unwrap(), WorkDir::new().unwrap());
+        let dir = work.join("");
+        let mut app = app(&dir, &logs, "viaje.mov");
+        app.start_run();
+        app.start_run();
+
+        let limit = Instant::now() + tope();
+        while app.running {
+            assert!(Instant::now() < limit, "la cola no terminó");
+            app.poll();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        app.start_run();
+
+        assert!(!app.running);
+        assert_eq!(app.jobs[0].state, JobState::Done);
+        assert_eq!(nombres(&dir), ["viaje.mov", "viaje_comp.mp4"]);
+        app.shutdown();
+    }
+
+    #[test]
+    fn sin_trabajos_no_arranca() {
+        let mut app = App::new();
+        app.start_run();
+        assert!(!app.running);
+        assert!(app.rx.is_none());
+        assert!(app.worker_thread.is_none());
+    }
+
+    #[test]
+    fn cerrar_durante_una_codificacion_deja_la_carpeta_limpia() {
+        let (work, logs) = (WorkDir::new().unwrap(), WorkDir::new().unwrap());
+        let dir = work.join("");
+        let mut app = app(&dir, &logs, "lento.mov");
+        app.start_run();
+
+        // Espera a la segunda pasada, que ya está escribiendo su temporal.
+        let limit = Instant::now() + tope();
+        while app.jobs[0].progress <= 50.0 {
+            assert!(Instant::now() < limit, "no llegó a la segunda pasada");
+            app.poll();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        let start = Instant::now();
+        app.shutdown();
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(app.worker_thread.is_none());
+        assert_eq!(nombres(&dir), ["lento.mov"]);
     }
 }

@@ -1,14 +1,15 @@
 //! Localización e invocación de los binarios externos de FFmpeg/FFprobe.
 
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::model::Msg;
+use crate::output::NO_SPACE;
 use crate::util::parse_out_time;
 
 /// Evita que Windows abra una ventana de consola por cada proceso de FFmpeg.
@@ -108,6 +109,29 @@ impl Worker {
             Err(_) => Stdio::null(),
         }
     }
+
+    /// Tamaño actual del log: marca desde dónde escribe el siguiente proceso.
+    fn log_len(&self) -> u64 {
+        std::fs::metadata(&self.log_path).map_or(0, |m| m.len())
+    }
+
+    /// Mensaje para un FFmpeg terminado con error. Solo mira lo que él añadió
+    /// al log (como mucho los últimos 64 KB) para reconocer el disco lleno.
+    fn failure_message(&self, status: ExitStatus, log_start: u64) -> String {
+        const TAIL: u64 = 64 * 1024;
+        let mut added = Vec::new();
+        if let Ok(mut log) = std::fs::File::open(&self.log_path) {
+            let from = log_start.max(self.log_len().saturating_sub(TAIL));
+            if log.seek(SeekFrom::Start(from)).is_ok() {
+                let _ = log.take(TAIL).read_to_end(&mut added);
+            }
+        }
+        if String::from_utf8_lossy(&added).contains("No space left on device") {
+            NO_SPACE.to_string()
+        } else {
+            format!("FFmpeg terminó con código {:?}", status.code())
+        }
+    }
 }
 
 impl Worker {
@@ -124,6 +148,10 @@ impl Worker {
         id: u64,
         phase: &'static str,
     ) -> Result<(), String> {
+        if self.cancel_flag.load(Ordering::SeqCst) {
+            return Err("__canceled__".to_string());
+        }
+        let log_start = self.log_len();
         let mut cmd = Command::new(&self.ffmpeg);
         cmd.args(args)
             .stdout(Stdio::piped())
@@ -142,7 +170,6 @@ impl Worker {
         for line in reader.lines().map_while(Result::ok) {
             if self.cancel_flag.load(Ordering::SeqCst) {
                 self.kill_current();
-                let _ = self.tx.send(Msg::Canceled { id });
                 return Err("__canceled__".to_string());
             }
             if let Some(rest) = line.strip_prefix("out_time=") {
@@ -158,18 +185,16 @@ impl Worker {
 
         // El stream terminó: FFmpeg acabó (o fue detenido desde otro hilo).
         let Some(mut child) = self.current_child.lock().unwrap().take() else {
-            let _ = self.tx.send(Msg::Canceled { id });
             return Err("__canceled__".to_string());
         };
         let status = child
             .wait()
             .map_err(|e| format!("error esperando FFmpeg: {e}"))?;
         if self.cancel_flag.load(Ordering::SeqCst) {
-            let _ = self.tx.send(Msg::Canceled { id });
             return Err("__canceled__".to_string());
         }
         if !status.success() {
-            return Err(format!("FFmpeg terminó con código {:?}", status.code()));
+            return Err(self.failure_message(status, log_start));
         }
         Ok(())
     }
@@ -189,6 +214,7 @@ impl Worker {
         if self.cancel_flag.load(Ordering::SeqCst) {
             return Err("__canceled__".to_string());
         }
+        let log_start = self.log_len();
         let mut cmd = Command::new(&self.ffmpeg);
         cmd.args(args)
             .stdout(Stdio::null())
@@ -213,7 +239,7 @@ impl Worker {
                         return if status.success() {
                             Ok(())
                         } else {
-                            Err(format!("FFmpeg terminó con código {:?}", status.code()))
+                            Err(self.failure_message(status, log_start))
                         };
                     }
                     Ok(None) => {} // sigue corriendo
