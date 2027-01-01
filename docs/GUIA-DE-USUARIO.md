@@ -58,7 +58,7 @@ Dónde se guardan los archivos comprimidos.
 - Con **"Elegir…"** puedes mandarlos a otra carpeta.
 - El botón **↺** vuelve a la opción por defecto.
 
-> El archivo original **nunca se modifica ni se borra**. Siempre se crea una copia nueva con el sufijo **`_comp`** (por ejemplo, `evidencia.mp4` → `evidencia_comp.mp4`).
+> El archivo original **nunca se modifica ni se borra**. Siempre se crea una copia nueva con el sufijo **`_comp`** (por ejemplo, `evidencia.mp4` → `evidencia_comp.mp4`). Si ese nombre ya existe, se crea `evidencia_comp_2.mp4` y el anterior no se toca.
 
 ---
 

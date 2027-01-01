@@ -17,6 +17,7 @@ Este plan parte de la [propuesta técnica](PROPUESTA-DE-MEJORA.md). Si se contra
 | Meta de reducción | Entre 70 % y 80 % cuando la calidad lo permita. Es una meta, no una promesa |
 | Plataformas | Windows y Linux, incluido WSL |
 | Interfaz | egui en 0.1.0. GPUI desde 0.2.0 |
+| Repositorio | El mismo de R2D2. La numeración de TINWE empieza en `v0.1.0` y los tags anteriores se conservan |
 | Firma digital | No habrá. Se documenta como limitación conocida |
 
 | Fase | Entrega | Resultado para avanzar |
@@ -38,17 +39,18 @@ Este plan parte de la [propuesta técnica](PROPUESTA-DE-MEJORA.md). Si se contra
 
 **Problema.** Compactor escribe siempre en `{nombre}_comp.mp4` con `-y`. Pisa resultados anteriores y, si falla la segunda pasada, borra esa ruta. Convert busca un nombre libre, pero otra instancia puede ocuparlo antes de escribir.
 
-- [ ] Instalar FFmpeg y FFprobe en WSL. Hoy no están en el PATH y los necesitan las pruebas de integración.
-- [ ] Preparar muestras sintéticas pequeñas: video con audio, video sin audio, foto JPEG y PNG con transparencia.
-- [ ] Crear `src/output.rs`, sin dependencias de la interfaz, para Compactor y Convert.
-- [ ] Codificar en un temporal exclusivo por trabajo, en la carpeta de destino y con la extensión correcta. Limitar `-y` a esos temporales. Usar también rutas únicas para los ensayos JPEG y los registros de dos pasadas.
-- [ ] Publicar sin sobrescribir: reservar el nombre final con `create_new` y renombrar el temporal encima. Si el nombre existe, probar `_2`, `_3`. No usar `rename` sin reserva, porque reemplaza el destino, ni enlaces duros, porque fallan en exFAT.
-- [ ] Distinguir nombre ocupado, falta de permisos y falta de espacio, con un mensaje para cada caso.
-- [ ] Comprobar que FFmpeg terminó bien y que el archivo tiene contenido antes de publicarlo. Enviar `Done` con la ruta definitiva.
-- [ ] Al fallar o cancelar, borrar solo el temporal y la reserva propios. Al cerrar la app, esperar a que el hilo termine esa limpieza.
-- [ ] Emitir una sola cancelación por trabajo. Hoy `run_pass` y la cola la envían por separado.
+- [x] Instalar FFmpeg y FFprobe en WSL. Quedaron en `~/.local/bin`, para las pruebas de integración.
+- [x] Preparar muestras sintéticas pequeñas: video con audio, video sin audio, JPEG y PNG. La muestra con transparencia se añade en la fase 2.
+- [x] Crear `src/output.rs`, sin dependencias de la interfaz, para Compactor y Convert.
+- [x] Codificar en un temporal exclusivo por trabajo, en la carpeta de destino y con la extensión correcta. Limitar `-y` a esos temporales. Usar también rutas únicas para los ensayos JPEG y los registros de dos pasadas.
+- [x] Publicar sin sobrescribir: reservar el nombre final con `create_new` y renombrar el temporal encima. Si el nombre existe, probar `_2`, `_3`. No usar `rename` sin reserva, porque reemplaza el destino, ni enlaces duros, porque fallan en exFAT.
+- [x] Distinguir nombre ocupado, falta de permisos y falta de espacio, con un mensaje para cada caso.
+- [x] Comprobar que FFmpeg terminó bien y que el archivo tiene contenido antes de publicarlo. Enviar `Done` con la ruta definitiva.
+- [x] Al fallar o cancelar, borrar solo el temporal y la reserva propios. Al cerrar la app, esperar a que el hilo termine esa limpieza.
+- [x] Emitir una sola cancelación por trabajo. Antes la enviaban `run_pass` y la cola.
+- [x] Usar `-pass:v` en las dos pasadas. Sin `:v`, las versiones de desarrollo recientes de FFmpeg fallan con videos que tienen audio.
 
-**Cierre.** `viaje.mov` y `viaje.mp4`, junto a un `viaje_comp.mp4` previo, producen dos archivos nuevos y el previo conserva sus bytes. Repetir en Convert, con imágenes, con dos instancias a la vez, con una segunda pasada fallida y en una carpeta sin permiso de escritura.
+**Cierre.** `viaje.mov` y `viaje.mp4`, junto a un `viaje_comp.mp4` previo, producen dos archivos nuevos y el previo conserva sus bytes. Repetir en Convert, con imágenes, con dos instancias a la vez, con una segunda pasada fallida y en una carpeta sin permiso de escritura. Comprobado con pruebas automáticas en Linux y Windows. El detalle está en la [bitácora](bitacora/entries/2026-12-31-feature-proteccion-archivos.md).
 
 <a id="fase-2"></a>
 ## Fase 2 · Compresión inteligente
@@ -124,7 +126,7 @@ Queda plegado y desactivado de inicio, para quien deba cumplir un máximo de sub
 ### Presentación pública
 
 - [ ] Retirar las referencias internas, como «tus compañeros» en `README.md` y «los compañeros» en `CLAUDE.md`. Revisar también guías, instalador y notas.
-- [ ] Decidir qué hacer con los releases de R2D2, que siguen visibles en el mismo repositorio: marcarlos como históricos o publicar TINWE en uno nuevo. Si se crea otro, actualizar `REPO` en `update.rs`.
+- [ ] Marcar como históricos los releases de R2D2, que siguen visibles en el mismo repositorio.
 - [ ] Confirmar que se tienen los derechos para publicar el código con licencia GPL-3.0.
 - [ ] Actualizar README, guía de usuario y explicación de la compresión con el modo inteligente.
 

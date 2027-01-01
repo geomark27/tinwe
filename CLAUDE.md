@@ -14,8 +14,9 @@ App de escritorio nativa (Rust + egui/eframe) llamada **TINWE**, dividida en dos
 | `model.rs` | Tipos de dominio: `Msg` (canal trabajo→UI, `Done` lleva la ruta de salida), `Job`, `JobState`, `MediaKind` (Video/Image + `from_path`). |
 | `util.rs` | Helpers puros sin dependencias del resto: `fmt_size`, `parse_out_time`, `open_containing_folder`. |
 | `ffmpeg.rs` | Localización e invocación de FFmpeg/FFprobe: `resolve_tool`, `which_in_path`, `null_device`, `probe_duration`, y el struct `Worker` con `run_pass` (con progreso, para video) y `run_quiet` (sin progreso, para imágenes). |
-| `queue.rs` | Cola en el hilo de trabajo: `run_queue` enruta por `MediaKind` a `compress_video` (two-pass H.264) o `compress_image` (búsqueda binaria de calidad JPEG). `collect_pending` selecciona solo los `Queued` (idempotencia, con tests). `QueuedJob`, constantes de bitrate, `cleanup_passlog`. |
-| `convert.rs` | Módulo Convert: formatos destino, codecs compatibles, nombres de salida sin colisiones y cola secuencial de conversión para videos e imágenes. |
+| `queue.rs` | Cola en el hilo de trabajo: `run_queue` enruta por `MediaKind` a `compress_video` (two-pass H.264) o `compress_image` (búsqueda binaria de calidad JPEG). `collect_pending` selecciona solo los `Queued` (idempotencia, con tests). `QueuedJob`, constantes de bitrate. |
+| `output.rs` | Escritura segura, compartida por ambas herramientas: `PendingOutput` (temporal propio en la carpeta de destino y publicación sin sobrescribir) y `WorkDir` (carpeta temporal del trabajo). Los dos se limpian solos en `Drop`. |
+| `convert.rs` | Módulo Convert: formatos destino, codecs compatibles y cola secuencial de conversión para videos e imágenes. |
 | `update.rs` | Auto-actualización desde GitHub Releases: `check_latest`, `self_update`, `is_newer`, enum `UpdateStatus`. Tiene tests unitarios de comparación de versiones. |
 | `install.rs` | Integración con el SO: `ensure_start_menu_shortcut` crea el acceso directo del menú Inicio en Windows (vía PowerShell/WScript.Shell) para que la app sea buscable. No-op fuera de Windows. |
 | `app.rs` | GUI egui: pestañas Compactor/Convert, estado y cola independiente de cada módulo, renderizado y polling de sus canales. |
@@ -29,7 +30,7 @@ El logo está en `assets/icon.png` (PNG cuadrado con transparencia). Se usa en t
 
 Para cambiar el logo: reemplazar `assets/icon.png` y recompilar; los tres usos se actualizan solos.
 
-Dependencias entre módulos (sin ciclos): `app` → {`convert`, `ffmpeg`, `queue`, `update`, `model`, `util`}; `convert` → {`ffmpeg`, `queue`, `model`}; `queue` → {`ffmpeg`, `model`}; `ffmpeg` → {`model`, `util`}.
+Dependencias entre módulos (sin ciclos): `app` → {`convert`, `ffmpeg`, `queue`, `update`, `model`, `util`}; `convert` → {`ffmpeg`, `queue`, `output`, `model`}; `queue` → {`ffmpeg`, `output`, `model`}; `ffmpeg` → {`model`, `output`, `util`}.
 
 ## Comandos
 
@@ -37,8 +38,11 @@ Dependencias entre módulos (sin ciclos): `app` → {`convert`, `ffmpeg`, `queue
 cargo build --release      # binario en target/release/tinwe(.exe)
 cargo run                  # ejecutar en desarrollo
 cargo check                # verificación rápida sin compilar el binario
-cargo test                 # tests (versiones en update.rs, idempotencia en queue.rs)
+make test                  # pruebas que no necesitan FFmpeg
+make test-ffmpeg           # pruebas con FFmpeg real (requiere ffmpeg en el PATH)
+make test-ffmpeg-windows   # todas las pruebas en Windows, desde WSL (requiere make vendor-ffmpeg)
 make lint                  # cargo fmt --check + clippy -D warnings
+make devlog                # comprueba la entrada de bitácora de la rama
 ```
 
 `Cargo.toml` fija `clippy -D warnings` como estándar del proyecto (cero warnings). El `Makefile` tiene los atajos de build/lint/release.
@@ -68,19 +72,21 @@ Estado compartido entre hilos:
 1. El bitrate se calcula desde la duración: `video_kbps = target_mb*8192/duration - AUDIO_KBPS`, con piso `MIN_VIDEO_KBPS` (si aplica, puede exceder el objetivo → `warning`).
 2. **Pass 1** (`-pass 1`, `-an`, salida a `null_device()`): análisis, primer 50% del progreso.
 3. **Pass 2** (`-pass 2`, `+faststart`, AAC): codificación real, segundo 50%.
-4. Salida: `{stem}_comp.mp4`. El progreso sale de `-progress pipe:1` (`out_time=` → `parse_out_time`) mapeado a `[base_frac, base_frac+span_frac]`.
+4. Salida: `{stem}_comp.mp4`, o `_2`, `_3`… si el nombre está ocupado. El progreso sale de `-progress pipe:1` (`out_time=` → `parse_out_time`) mapeado a `[base_frac, base_frac+span_frac]`.
 
 **Imagen** (`compress_image`) — a JPEG apuntando al mismo tamaño objetivo:
 1. El peso de un JPEG decrece de forma monótona al subir `-q:v` (2 = mejor, 31 = peor), así que se hace **búsqueda binaria** del `q` más bajo (mejor calidad) cuyo tamaño ≤ objetivo, usando `Worker::run_quiet` (sin barra de progreso).
 2. Si ni con `q=31` se logra, se codifica a `q=31` con un `warning` sugiriendo bajar la resolución.
-3. Salida: `{stem}_comp.jpg`.
+3. Salida: `{stem}_comp.jpg`, con el mismo criterio de sufijos.
 
-La ruta de salida la calcula `output_path` en `queue.rs` y viaja en `Msg::Done` hacia la UI (antes se recomputaba en `app.rs`).
+La ruta definitiva la decide `PendingOutput::publish` al terminar y viaja en `Msg::Done` hacia la UI.
 
 ### Detalles frágiles al editar
 
+- **Nunca escribir sobre el nombre definitivo.** FFmpeg usa `-y` solo sobre `PendingOutput::path()`. `publish()` reserva el nombre con `create_new` y después renombra, porque `rename` por sí solo reemplaza el destino. No borrar salidas a mano: lo hace `Drop`, y solo con lo propio.
+- **Cancelación.** `Worker` devuelve `__canceled__`; el único que envía `Msg::Canceled` es la cola. Al cerrar, `App::shutdown` espera al hilo para que borre sus temporales.
 - **Filtro de escalado**: `scale=-2:min(ih\,{max_height})` — la coma va escapada (`\,`) porque la sintaxis de filtros de FFmpeg usa la coma como separador. No quitar el escape. Nunca agranda (usa `min(ih,...)`).
-- **Passlog**: cada job usa un `-passlogfile` único en `temp_dir` con timestamp; `cleanup_passlog` borra los `.log`/`.log.mbtree` al terminar. Si añades pasadas, mantener limpieza.
+- **Passlog**: cada trabajo lo guarda en su propio `WorkDir`, que se borra entero al terminar, fallar o cancelar.
 - **Parámetros de calidad** (README los llama "ajustes rápidos"): `"-preset" "medium"`, `AUDIO_KBPS = 128`, `MIN_VIDEO_KBPS = 150`, tamaño objetivo por defecto `"90"` MB, resoluciones del ComboBox (1080p/720p/original) en `max_height_value()`.
 - La detección de "cola terminada" en `poll()` se basa en la señal explícita `Msg::Finished` que `run_queue` envía al terminar (con fallback en `TryRecvError::Disconnected` por si el hilo muere sin enviarla). **No** inferirla del estado de los jobs: entre el clic y el primer `Progress`, y entre un job y el siguiente, hay instantes sin ningún `Processing` que un heurístico confundiría con "terminó" (re-habilitando el botón y permitiendo una segunda cola sobre los mismos archivos).
 
@@ -108,6 +114,12 @@ make release-major    # bump major
 ```
 
 `_release` bumpea `Cargo.toml`, compila Linux, arma el zip (`dist-windows`) y el instalador (`dist-installer`), copia el `.exe` suelto, genera `checksums.txt` (linux + exe + zip + setup), crea el tag `vX.Y.Z`, pushea y publica. Si cambia el nombre del repo o del binario, actualizar `REPO` y `asset_name()` en `update.rs`, `BINARY`/`WIN_TARGET`/`VENDOR` en el `Makefile`, y los defines/nombres en `installer/installer.nsi`.
+
+## Bitácora (obligatoria)
+
+Todo cambio en una rama lleva su entrada en `docs/bitacora/` (ajustes en `.devlog.conf`), en español. Seguir la skill `devlog` antes de hacer commit o abrir un PR: un cambio sin entrada no está terminado. Se comprueba con `make devlog`.
+
+Con varios agentes, solo el orquestador escribe la entrada. Los demás devuelven en su informe un bloque `DEVLOG CONTRIBUTION` (`agent:`, `what:`, `why:`, `files:`, `test:`, `follow-up:`) y el orquestador lo resume.
 
 ## Entorno de desarrollo vs. target de distribución (importante)
 

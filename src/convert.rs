@@ -4,11 +4,12 @@
 //! destino; las imágenes se decodifican y vuelven a codificar en el formato
 //! elegido. Los originales nunca se modifican.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
 use crate::ffmpeg::Worker;
 use crate::model::{MediaKind, Msg};
+use crate::output::PendingOutput;
 use crate::queue::QueuedJob;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -118,7 +119,7 @@ fn convert_video(
         return Err("no se pudo leer la duración del video".to_string());
     }
 
-    let output = available_output_path(out_dir, &job.input, format.extension());
+    let pending = PendingOutput::new(out_dir, &job.input, "_convertido", format.extension())?;
     let mut args = vec![
         "-y".into(),
         "-i".into(),
@@ -163,15 +164,11 @@ fn convert_video(
         ])),
     }
 
-    args.push(output.to_string_lossy().into_owned());
+    args.push(pending.path().to_string_lossy().into_owned());
     args.extend(strings(&["-progress", "pipe:1", "-nostats"]));
 
-    if let Err(error) = worker.run_pass(&args, job.duration, 0.0, 1.0, job.id, "Convirtiendo video")
-    {
-        let _ = std::fs::remove_file(&output);
-        return Err(error);
-    }
-    send_done(worker, job.id, output)
+    worker.run_pass(&args, job.duration, 0.0, 1.0, job.id, "Convirtiendo video")?;
+    send_done(worker, job.id, pending)
 }
 
 fn convert_image(
@@ -180,7 +177,7 @@ fn convert_image(
     format: ImageFormat,
     out_dir: &Option<PathBuf>,
 ) -> Result<(), String> {
-    let output = available_output_path(out_dir, &job.input, format.extension());
+    let pending = PendingOutput::new(out_dir, &job.input, "_convertido", format.extension())?;
     let _ = worker.tx.send(Msg::Progress {
         id: job.id,
         percent: 15.0,
@@ -203,19 +200,15 @@ fn convert_image(
         ImageFormat::Bmp => args.extend(strings(&["-c:v", "bmp"])),
         ImageFormat::Tiff => args.extend(strings(&["-c:v", "tiff"])),
     }
-    args.push(output.to_string_lossy().into_owned());
+    args.push(pending.path().to_string_lossy().into_owned());
 
-    if let Err(error) = worker.run_quiet(&args) {
-        let _ = std::fs::remove_file(&output);
-        return Err(error);
-    }
-    send_done(worker, job.id, output)
+    worker.run_quiet(&args)?;
+    send_done(worker, job.id, pending)
 }
 
-fn send_done(worker: &Worker, id: u64, output: PathBuf) -> Result<(), String> {
-    let final_bytes = std::fs::metadata(&output)
-        .map_err(|e| format!("no se pudo leer el archivo convertido: {e}"))?
-        .len();
+/// Publica el resultado y avisa a la UI.
+fn send_done(worker: &Worker, id: u64, pending: PendingOutput) -> Result<(), String> {
+    let (output, final_bytes) = pending.publish()?;
     let _ = worker.tx.send(Msg::Done {
         id,
         output,
@@ -225,40 +218,13 @@ fn send_done(worker: &Worker, id: u64, output: PathBuf) -> Result<(), String> {
     Ok(())
 }
 
-/// Evita reemplazar resultados anteriores: si el nombre ya existe, añade un
-/// contador (`_2`, `_3`, ...).
-fn available_output_path(out_dir: &Option<PathBuf>, input: &Path, ext: &str) -> PathBuf {
-    let dir = out_dir.clone().unwrap_or_else(|| {
-        input
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| PathBuf::from("."))
-    });
-    let stem = input
-        .file_stem()
-        .and_then(|value| value.to_str())
-        .unwrap_or("archivo");
-    let base = dir.join(format!("{stem}_convertido.{ext}"));
-    if !base.exists() {
-        return base;
-    }
-    for suffix in 2..=u32::MAX {
-        let candidate = dir.join(format!("{stem}_convertido_{suffix}.{ext}"));
-        if !candidate.exists() {
-            return candidate;
-        }
-    }
-    base
-}
-
 fn strings(values: &[&str]) -> Vec<String> {
     values.iter().map(|value| (*value).to_string()).collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{available_output_path, ImageFormat, VideoFormat};
-    use std::path::PathBuf;
+    use super::{ImageFormat, VideoFormat};
 
     #[test]
     fn extensiones_de_video_son_las_esperadas() {
@@ -276,21 +242,5 @@ mod tests {
             .map(|format| format.extension())
             .collect();
         assert_eq!(extensions, ["jpg", "png", "webp", "bmp", "tiff"]);
-    }
-
-    #[test]
-    fn no_reemplaza_una_conversion_anterior() {
-        let directory =
-            std::env::temp_dir().join(format!("tinwe-convert-test-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).unwrap();
-        let existing = directory.join("foto_convertido.jpg");
-        std::fs::File::create(&existing).unwrap();
-
-        let input = PathBuf::from("foto.png");
-        let output = available_output_path(&Some(directory.clone()), &input, "jpg");
-        assert_eq!(output, directory.join("foto_convertido_2.jpg"));
-
-        let _ = std::fs::remove_file(existing);
-        let _ = std::fs::remove_dir(directory);
     }
 }

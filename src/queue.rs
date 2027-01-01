@@ -8,6 +8,7 @@ use std::sync::atomic::Ordering;
 
 use crate::ffmpeg::Worker;
 use crate::model::{Job, JobState, MediaKind, Msg};
+use crate::output::{PendingOutput, WorkDir};
 
 /// Bitrate de audio (kbps) usado en la codificación AAC.
 const AUDIO_KBPS: i64 = 128;
@@ -73,21 +74,6 @@ pub fn run_queue(
     let _ = worker.tx.send(Msg::Finished);
 }
 
-/// Ruta de salida `{stem}_comp.{ext}` en `out_dir` o junto al original.
-fn output_path(out_dir: &Option<PathBuf>, input: &Path, ext: &str) -> PathBuf {
-    let dir = out_dir.clone().unwrap_or_else(|| {
-        input
-            .parent()
-            .map(|p| p.to_path_buf())
-            .unwrap_or_else(|| PathBuf::from("."))
-    });
-    let stem = input
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("archivo");
-    dir.join(format!("{stem}_comp.{ext}"))
-}
-
 /// Filtro de escalado de FFmpeg que limita la altura sin agrandar nunca.
 /// La coma va escapada (`\,`) porque FFmpeg la usa como separador de filtros.
 fn scale_filter(max_height: u32) -> Option<String> {
@@ -128,19 +114,16 @@ fn compress_video(
         warning = Some("no alcanzó el objetivo (video muy largo para ese tamaño)".to_string());
     }
 
-    let output = output_path(out_dir, &job.input, "mp4");
-    let passlog = std::env::temp_dir().join(format!(
-        "cev_{id}_{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_millis()
-    ));
-    let passlog_str = passlog.to_string_lossy().to_string();
+    // Se reservan antes de codificar: sin permiso de escritura se falla pronto.
+    let pending = PendingOutput::new(out_dir, &job.input, "_comp", "mp4")?;
+    let work = WorkDir::new()?;
+    let passlog_str = work.join("pasada").to_string_lossy().to_string();
     let scale = scale_filter(max_height);
     let input = job.input.to_string_lossy().to_string();
 
     // ---- Pass 1: análisis (sin salida real) ----
+    // `:v` es necesario: sin él, algunas versiones de FFmpeg las aplican también al
+    // audio y la segunda falla por no encontrar su registro.
     let mut args1: Vec<String> = vec![
         "-y".into(),
         "-i".into(),
@@ -149,9 +132,9 @@ fn compress_video(
         "libx264".into(),
         "-b:v".into(),
         format!("{video_kbps}k"),
-        "-pass".into(),
+        "-pass:v".into(),
         "1".into(),
-        "-passlogfile".into(),
+        "-passlogfile:v".into(),
         passlog_str.clone(),
         "-preset".into(),
         "medium".into(),
@@ -173,10 +156,7 @@ fn compress_video(
     args1.push("pipe:1".into());
     args1.push("-nostats".into());
 
-    if let Err(e) = worker.run_pass(&args1, duration, 0.0, 0.5, id, "Analizando (1/2)") {
-        cleanup_passlog(&passlog_str);
-        return Err(e);
-    }
+    worker.run_pass(&args1, duration, 0.0, 0.5, id, "Analizando (1/2)")?;
 
     // ---- Pass 2: codificación real ----
     let mut args2: Vec<String> = vec![
@@ -187,9 +167,9 @@ fn compress_video(
         "libx264".into(),
         "-b:v".into(),
         format!("{video_kbps}k"),
-        "-pass".into(),
+        "-pass:v".into(),
         "2".into(),
-        "-passlogfile".into(),
+        "-passlogfile:v".into(),
         passlog_str.clone(),
         "-preset".into(),
         "medium".into(),
@@ -207,30 +187,21 @@ fn compress_video(
         args2.push("-vf".into());
         args2.push(sf.clone());
     }
-    args2.push(output.to_string_lossy().to_string());
+    args2.push(pending.path().to_string_lossy().to_string());
     args2.push("-progress".into());
     args2.push("pipe:1".into());
     args2.push("-nostats".into());
 
-    let r2 = worker.run_pass(&args2, duration, 0.5, 0.5, id, "Comprimiendo (2/2)");
-    cleanup_passlog(&passlog_str);
+    worker.run_pass(&args2, duration, 0.5, 0.5, id, "Comprimiendo (2/2)")?;
 
-    match r2 {
-        Ok(()) => {
-            let final_bytes = std::fs::metadata(&output).map(|m| m.len()).unwrap_or(0);
-            let _ = worker.tx.send(Msg::Done {
-                id,
-                output,
-                final_bytes,
-                warning,
-            });
-            Ok(())
-        }
-        Err(e) => {
-            let _ = std::fs::remove_file(&output);
-            Err(e)
-        }
-    }
+    let (output, final_bytes) = pending.publish()?;
+    let _ = worker.tx.send(Msg::Done {
+        id,
+        output,
+        final_bytes,
+        warning,
+    });
+    Ok(())
 }
 
 /// Comprime una imagen a JPEG buscando la mejor calidad que quede bajo el objetivo.
@@ -246,11 +217,12 @@ fn compress_image(
     out_dir: &Option<PathBuf>,
 ) -> Result<(), String> {
     let id = job.id;
-    let output = output_path(out_dir, &job.input, "jpg");
+    let pending = PendingOutput::new(out_dir, &job.input, "_comp", "jpg")?;
+    let work = WorkDir::new()?;
     let target_bytes = target_mb as u64 * 1024 * 1024;
     let scale = scale_filter(max_height);
     let input = job.input.to_string_lossy().to_string();
-    let tmp = std::env::temp_dir().join(format!("tinwe_img_{id}.jpg"));
+    let trial = work.join("ensayo.jpg");
 
     let _ = worker.tx.send(Msg::Progress {
         id,
@@ -279,7 +251,7 @@ fn compress_image(
     let (mut lo, mut hi) = (2, 31);
     while lo <= hi {
         let mid = (lo + hi) / 2;
-        let size = encode(mid, &tmp)?;
+        let size = encode(mid, &trial)?;
         if size <= target_bytes {
             best_q = Some(mid);
             hi = mid - 1;
@@ -305,8 +277,8 @@ fn compress_image(
         ),
     };
 
-    let final_bytes = encode(final_q, &output)?;
-    let _ = std::fs::remove_file(&tmp);
+    encode(final_q, pending.path())?;
+    let (output, final_bytes) = pending.publish()?;
     let _ = worker.tx.send(Msg::Done {
         id,
         output,
@@ -314,12 +286,6 @@ fn compress_image(
         warning,
     });
     Ok(())
-}
-
-/// Borra los archivos de log temporales que genera el two-pass de FFmpeg.
-fn cleanup_passlog(prefix: &str) {
-    let _ = std::fs::remove_file(format!("{prefix}-0.log"));
-    let _ = std::fs::remove_file(format!("{prefix}-0.log.mbtree"));
 }
 
 #[cfg(test)]
