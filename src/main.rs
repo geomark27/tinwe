@@ -11,6 +11,7 @@ mod convert;
 mod ffmpeg;
 mod install;
 mod model;
+mod output;
 mod queue;
 mod update;
 mod util;
